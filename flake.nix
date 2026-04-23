@@ -11,7 +11,7 @@
   };
 
   outputs =
-    { nixpkgs, ... }:
+    { self, nixpkgs, ... }:
     let
       inherit (nixpkgs) lib;
 
@@ -45,5 +45,7 @@
       devShells = perSystem' (pkgs: {
         default = pkgs.callPackage ./nix/devshell.nix { };
       });
+
+      nixosModules.default = import ./nix/module.nix { inherit self; };
     };
 }
