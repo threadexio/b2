@@ -1,11 +1,11 @@
 {
   self,
-  pkgs,
   ...
 }:
 
 {
   config,
+  pkgs,
   lib,
   ...
 }:
@@ -30,7 +30,7 @@ let
     removePrefix "-" (removeSuffix "-" path'');
 
   optionsSubmodule = {
-    services.btrfs-backup = {
+    services.b2 = {
       enable = mkEnableOption "b2 incremental backup service";
 
       package = mkOption {
@@ -39,7 +39,7 @@ let
         '';
 
         type = types.package;
-        default = pkgs.b2;
+        default = self.packages.${pkgs.stdenv.hostPlatform.system}.b2;
       };
 
       volumes = mkOption {
@@ -229,14 +229,14 @@ in
       map (
         { volume, level }:
         nameValuePair "b2-snapshot-${escapeSubvolPath volume.path}-${toString level.level}" {
-          description = "Snapshot ${volume.path} level ${toString level.level}";
+          description = "Snapshot ${volume.path} at level ${toString level.level}";
           after = [ "${escapeSubvolPath volume.path}.mount" ];
           requires = [ "${escapeSubvolPath volume.path}.mount" ];
 
           serviceConfig = {
             Type = "oneshot";
             RemainAfterExit = false;
-            ExecStart = "${getExe cfg.package} ${escapeShellArg volume.path} ${escapeShellArg level.level} -- ${
+            ExecStart = "${getExe cfg.package} snapshot ${escapeShellArg volume.path} ${escapeShellArg level.level} -- ${
               escapeShellArgs cfg.remotes."${level.remote}".send
             }";
             UMask = "0027";
@@ -250,17 +250,5 @@ in
         }
       ) allVolumeLevels
     );
-
-    nixpkgs.overlays = [
-      (
-        final: _:
-        let
-          inherit (final.stdenv.hostPlatform) system;
-        in
-        {
-          b2 = self.packages.${system}.default;
-        }
-      )
-    ];
   };
 }

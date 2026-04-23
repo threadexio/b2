@@ -11,7 +11,7 @@
   };
 
   outputs =
-    { self, nixpkgs, ... }:
+    { self, nixpkgs, ... }@inputs:
     let
       inherit (nixpkgs) lib;
 
@@ -47,5 +47,6 @@
       });
 
       nixosModules.default = import ./nix/module.nix { inherit self; };
+      checks = perSystem' (pkgs: import ./nix/tests { inherit self inputs pkgs; });
     };
 }

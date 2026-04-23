@@ -253,21 +253,6 @@ class SnapshotCommand(Command):
 
         current = Snapshot(escape_subvolume(str(subvolume)), timestamp, level)
 
-        for i in range(len(command)):
-            try:
-                command[i] = render(
-                    command[i],
-                    {
-                        "name": current,
-                        "subvolume": subvolume,
-                        "timestamp": timestamp.isoformat(timespec="seconds"),
-                        "level": level,
-                    },
-                )
-            except KeyError as e:
-                error(f"cannot render variable {e} from: '{command[i]}'")
-                return 1
-
         snapshot_dir = subvolume.joinpath(".snapshots")
 
         try:
@@ -293,6 +278,21 @@ class SnapshotCommand(Command):
         if current_path.exists():
             error(f"snapshot path '{current_path}' is obstructed by something else")
             return 1
+
+        for i in range(len(command)):
+            try:
+                command[i] = render(
+                    command[i],
+                    {
+                        "name": current,
+                        "subvolume": subvolume,
+                        "timestamp": timestamp.isoformat(timespec="seconds"),
+                        "level": level,
+                    },
+                )
+            except KeyError as e:
+                error(f"cannot render variable {e} from: '{command[i]}'")
+                return 1
 
         info(
             f"snapshotting to {current_temp_path}...\n{optional_str(parent_path is not None, f'  - with parent {parent_path}')}"

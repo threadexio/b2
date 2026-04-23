@@ -48,8 +48,17 @@ stdenvNoCC.mkDerivation {
 
     install -Dm755 ./b2.py $out/bin/b2
     wrapProgram $out/bin/b2 \
-      --prefix PATH : ${btrfs-progs}
+      --prefix PATH : ${lib.makeBinPath [ btrfs-progs ]}
 
     runHook postInstall
   '';
+
+  meta = {
+    description = ''
+      An incremental backup system based on BTRFS subvolumes.
+    '';
+
+    mainProgram = "b2";
+    platforms = lib.platforms.all;
+  };
 }
