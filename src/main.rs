@@ -1,3 +1,17 @@
-fn main() {
-    println!("Hello, world!");
+#[macro_use]
+extern crate tracing;
+
+use std::process::ExitCode;
+
+///////////////////////////////////////////////////////////////////////////////
+
+mod cli;
+mod config;
+mod remote;
+mod volume;
+
+///////////////////////////////////////////////////////////////////////////////
+
+fn main() -> ExitCode {
+    cli::run()
 }

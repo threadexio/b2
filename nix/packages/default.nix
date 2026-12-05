@@ -4,6 +4,8 @@
   lib,
 
   # Inputs
+  pkg-config,
+  sqlite,
   libiconv,
   ...
 }:
@@ -18,9 +20,15 @@ let
     src = craneLib.cleanCargoSource ./../..;
     strictDeps = true;
 
-    buildInputs = [ ];
+    buildInputs = [
+      sqlite
+    ];
 
-    nativeBuildInputs = [ ] ++ (lib.optionals stdenv.hostPlatform.isDarwin [ libiconv ]);
+    nativeBuildInputs = [
+      pkg-config
+      sqlite.dev
+    ]
+    ++ (lib.optionals stdenv.hostPlatform.isDarwin [ libiconv ]);
 
     meta = {
       description = manifest.package.description or null;
