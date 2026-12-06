@@ -136,8 +136,8 @@ impl OpenVolume<'_> {
         let last_level: Option<snapshot::Level> = self
             .db
             .query_one(
-                "SELECT level FROM snapshots WHERE state = 'S' ORDER BY ts DESC LIMIT 1",
-                [],
+                "SELECT level FROM snapshots WHERE state = ?1 ORDER BY ts DESC LIMIT 1",
+                [snapshot::State::Secured],
                 |row| row.get(0),
             )
             .optional()
