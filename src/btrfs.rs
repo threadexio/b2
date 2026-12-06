@@ -1,6 +1,7 @@
-use std::io;
+use std::io::{self, Read};
+use std::marker::PhantomData;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::{Child, ChildStdout, Command, Stdio};
 
 use crate::util::ExitStatusExt;
 
@@ -27,8 +28,8 @@ pub struct Snapshot<'a> {
     pub read_only: bool,
 }
 
-impl<'a> Btrfs<'a> {
-    pub fn snapshot<'b>(&'b self, subvolume: &'b Path, path: &'b Path) -> Snapshot<'b> {
+impl Btrfs<'_> {
+    pub fn snapshot<'a>(&'a self, subvolume: &'a Path, path: &'a Path) -> Snapshot<'a> {
         Snapshot {
             btrfs: self,
             subvolume,
@@ -38,15 +39,15 @@ impl<'a> Btrfs<'a> {
     }
 }
 
-impl<'a> Snapshot<'a> {
+impl Snapshot<'_> {
     pub fn read_only(mut self, yes: bool) -> Self {
         self.read_only = yes;
         self
     }
 
-    pub fn finish(&self) -> io::Result<()> {
+    pub fn finish(self) -> io::Result<()> {
         let mut command = Command::new(self.btrfs.path);
-        command.args(["subvolume", "snapshot"]);
+        command.args(["-q", "subvolume", "snapshot"]);
 
         if self.read_only {
             command.arg("-r");
@@ -56,11 +57,94 @@ impl<'a> Snapshot<'a> {
 
         command
             .stdin(Stdio::null())
-            .stdout(Stdio::null())
+            .stdout(Stdio::inherit())
             .stderr(Stdio::inherit())
             .status()?
             .ok()?;
 
         Ok(())
+    }
+}
+
+///////////////////////////////////////////////////////////////////////////////
+
+#[derive(Debug)]
+pub struct Send<'a> {
+    btrfs: &'a Btrfs<'a>,
+    pub subvolume: &'a Path,
+    pub parent: Option<&'a Path>,
+}
+
+impl Btrfs<'_> {
+    pub fn send<'a>(&'a self, subvolume: &'a Path) -> Send<'a> {
+        Send {
+            btrfs: self,
+            subvolume,
+            parent: None,
+        }
+    }
+}
+
+impl<'a> Send<'a> {
+    pub fn parent<P>(mut self, parent: P) -> Self
+    where
+        P: Into<Option<&'a Path>>,
+    {
+        self.parent = parent.into();
+        self
+    }
+}
+
+#[derive(Debug)]
+pub struct Stream<'a> {
+    _marker: PhantomData<&'a ()>,
+    child: Option<Child>,
+    stream: ChildStdout,
+}
+
+impl<'a> Send<'a> {
+    pub fn open(self) -> io::Result<Stream<'a>> {
+        let mut command = Command::new(self.btrfs.path);
+        command.args(["-q", "send", "--compressed-data"]);
+
+        if let Some(parent) = self.parent {
+            command.arg("-p").arg(parent);
+        }
+
+        command.arg("--").arg(self.subvolume);
+
+        let mut child = command
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::inherit())
+            .spawn()?;
+
+        let stream = child.stdout.take().expect("A");
+
+        Ok(Stream {
+            _marker: PhantomData,
+            child: Some(child),
+            stream,
+        })
+    }
+}
+
+impl Read for Stream<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if buf.is_empty() {
+            return Ok(0);
+        }
+
+        let n = self.stream.read(buf)?;
+        if n > 0 {
+            return Ok(n);
+        }
+
+        if let Some(child) = self.child.as_mut() {
+            child.wait()?.ok()?;
+            self.child = None;
+        }
+
+        Ok(0)
     }
 }

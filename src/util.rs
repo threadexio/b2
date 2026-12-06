@@ -164,6 +164,12 @@ impl fmt::Display for escape_path<'_> {
 
 ///////////////////////////////////////////////////////////////////////////////
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Or<A, B> {
+    Left(A),
+    Right(B),
+}
+
 pub fn io_ok_if(kind: io::ErrorKind, r: io::Result<()>) -> io::Result<()> {
     match r {
         Ok(()) => Ok(()),
