@@ -140,6 +140,8 @@ fn upload_snapshot(
         btrfs.arg("-p").arg(parent.path());
     }
 
+    btrfs.arg("--").arg(snapshot.path());
+
     let mut btrfs = btrfs
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -154,5 +156,12 @@ fn upload_snapshot(
 
     io::copy(&mut snapshot_stream, &mut remote_stream)
         .context("cannot upload snapshot to remote")?;
+
+    let btrfs = btrfs.wait().context("cannot wait for btrfs")?;
+
+    if !btrfs.success() {
+        bail!("btrfs send failed with code: {}", btrfs.code().unwrap_or(1));
+    }
+
     Ok(())
 }

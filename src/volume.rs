@@ -1,8 +1,9 @@
 use std::cmp::min;
 use std::collections::HashMap;
+use std::mem::ManuallyDrop;
 use std::ops::Deref;
 use std::path::{Path, PathBuf};
-use std::{fmt, fs, io};
+use std::{fmt, fs, io, ptr};
 
 use anyhow::{Context, Result};
 use module::Merge;
@@ -10,6 +11,7 @@ use module::types::{Ordered, Overridable};
 use rusqlite::{Connection, OptionalExtension};
 use serde::Deserialize;
 
+use crate::private::Sealed;
 use crate::util::*;
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -92,26 +94,20 @@ impl Volume {
         )
         .context("cannot open volume database")?;
 
-        const DB_VERSION: u32 = 0;
-
-        let db_version: u32 = db
-            .query_one("PRAGMA user_version", [], |row| row.get(0))
-            .context("cannot fetch volume database version")?;
-
-        if db_version != DB_VERSION {
-            // TODO: run migrations from a static map
-
-            db.execute("PRAGMA user_version = ?1", [DB_VERSION])
-                .context("cannot update volume database version")?;
-        }
-
-        // TODO: move this file
-        db.execute_batch(include_str!("../create.sql"))
-            .context("cannot initialize volume database")?;
+        db_migrate(&db, DB_MIGRATIONS).context("cannot upgrade volume database")?;
 
         Ok(OpenVolume { volume: self, db })
     }
 }
+
+static DB_MIGRATIONS: &[&str] = &[r#"
+CREATE TABLE IF NOT EXISTS snapshots (
+    id INTEGER NOT NULL PRIMARY KEY,
+    level INTEGER NOT NULL CHECK (level >= 0),
+    ts CHARACTER(20) NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+    state CHARACTER(1) NOT NULL
+);
+"#];
 
 ///////////////////////////////////////////////////////////////////////////////
 
@@ -181,11 +177,6 @@ impl OpenVolume<'_> {
 ///////////////////////////////////////////////////////////////////////////////
 
 pub mod snapshot {
-    use std::mem::ManuallyDrop;
-    use std::ptr;
-
-    use crate::private::Sealed;
-
     use super::*;
 
     ///////////////////////////////////////////////////////////////////////////
@@ -281,7 +272,7 @@ pub mod snapshot {
             &self.name
         }
 
-        pub fn path(&self) -> &PathBuf {
+        pub fn path(&self) -> &Path {
             &self.path
         }
     }
@@ -316,9 +307,24 @@ pub mod snapshot {
         }
 
         pub fn parent(&self) -> Result<Option<Snapshot<'_>>> {
-            let row = self.volume.db.query_one("SELECT id, level, ts FROM snapshots WHERE level < ?1 AND ts < ?2 AND state = ?3 ORDER BY ts DESC LIMIT 1", (self.level, &self.ts, State::Secured), |row| {
-            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
-        }) .optional().context("volume database")?;
+            let row = self
+                .volume
+                .db
+                .query_one(
+                    "
+                SELECT id, level, ts
+                FROM snapshots
+                WHERE level < ?1
+                  AND ts < ?2
+                  AND state = ?3
+                ORDER BY ts DESC
+                LIMIT 1
+                    ",
+                    (self.level, &self.ts, State::Secured),
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                )
+                .optional()
+                .context("volume database")?;
 
             Ok(row.map(|x| Self {
                 volume: self.volume,

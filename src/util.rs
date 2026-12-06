@@ -1,6 +1,9 @@
+use std::cmp::Ordering;
 use std::fmt::{self, Write};
 use std::io;
 use std::path::{Path, PathBuf};
+
+use anyhow::{Result, bail};
 
 ///////////////////////////////////////////////////////////////////////////////
 
@@ -68,4 +71,30 @@ where
     }
 
     out
+}
+
+pub fn db_migrate(db: &rusqlite::Connection, migrations: &[&str]) -> Result<()> {
+    loop {
+        let version: u32 = db.query_one("PRAGMA user_version", [], |row| row.get(0))?;
+        match (version as usize).cmp(&migrations.len()) {
+            Ordering::Less => {}
+            Ordering::Equal => break,
+            Ordering::Greater => bail!("database version is from the future"),
+        }
+
+        let query = format!(
+            "
+BEGIN;
+{body}
+PRAGMA user_version = {new_version};
+COMMIT;
+",
+            body = migrations.get(version as usize).expect("checked above"),
+            new_version = version + 1,
+        );
+
+        db.execute_batch(&query)?;
+    }
+
+    Ok(())
 }
