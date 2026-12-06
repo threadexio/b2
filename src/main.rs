@@ -9,6 +9,7 @@ mod private {
     pub trait Sealed {}
 }
 
+mod btrfs;
 mod cli;
 mod config;
 mod remote;
