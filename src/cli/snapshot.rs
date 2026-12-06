@@ -7,7 +7,7 @@ use magic_args::Mut;
 
 use crate::config::Config;
 use crate::remote::{self, Remote};
-use crate::volume::{SnapshotLevel, SnapshotMetadata};
+use crate::volume::snapshot::{self, Level};
 
 ///////////////////////////////////////////////////////////////////////////////
 
@@ -51,11 +51,11 @@ pub fn run(args: &Args, config: Mut<Config>) -> Result<ExitCode> {
         })
         .collect::<Result<_>>()?;
 
-    let level = SnapshotLevel::from_raw(args.level);
+    let level = Level::from_raw(args.level);
 
     let volume = volume.open().context("cannot open volume")?;
 
-    let mut snapshot = volume.snapshot(level).context("cannot snapshot volume")?;
+    let snapshot = volume.snapshot(level).context("cannot snapshot volume")?;
 
     trace!("snapshotting with btrfs...");
     let btrfs = Command::new("btrfs")
@@ -76,7 +76,7 @@ pub fn run(args: &Args, config: Mut<Config>) -> Result<ExitCode> {
     }
 
     trace!("mark snapshot taken");
-    snapshot.taken().context("cannot update snapshot")?;
+    let snapshot = snapshot.taken().context("cannot update snapshot")?;
 
     let parent = snapshot
         .parent()
@@ -85,32 +85,29 @@ pub fn run(args: &Args, config: Mut<Config>) -> Result<ExitCode> {
         .cloned();
 
     thread::scope(|scope| {
-        let mut handles = Vec::new();
+        let handles = remotes
+            .into_iter()
+            .map(|(name, remote)| {
+                scope.spawn({
+                    let name = name.clone();
+                    let snapshot = snapshot.clone();
+                    let parent = parent.as_ref();
 
-        for (name, remote) in remotes {
-            handles.push(scope.spawn({
-                let name = name.clone();
-                let snapshot = snapshot.clone();
-                let parent = parent.as_ref();
-
-                move || {
-                    trace!(remote = ?name, "start upload");
-                    upload_snapshot(&snapshot, parent, remote)
-                        .with_context(|| format!("remote '{name}'"))
-                }
-            }));
-        }
+                    move || {
+                        trace!(remote = ?name, "start upload");
+                        upload_snapshot(&snapshot, parent, remote)
+                            .with_context(|| format!("remote '{name}'"))
+                    }
+                })
+            })
+            .collect::<Vec<_>>();
 
         let mut secured = false;
         for handle in handles {
             match handle.join().unwrap() {
                 Ok(()) => {
                     trace!("ready");
-
-                    if !secured {
-                        snapshot.secured().context("cannot update snapshot")?;
-                        secured = true;
-                    }
+                    secured = true;
                 }
 
                 Err(e) => {
@@ -119,15 +116,21 @@ pub fn run(args: &Args, config: Mut<Config>) -> Result<ExitCode> {
             }
         }
 
+        if !secured {
+            bail!("cannot upload snapshot to any remote");
+        }
+
         Result::<_>::Ok(())
     })?;
+
+    snapshot.secured().context("cannot update snapshot")?;
 
     Ok(ExitCode::SUCCESS)
 }
 
 fn upload_snapshot(
-    snapshot: &SnapshotMetadata,
-    parent: Option<&SnapshotMetadata>,
+    snapshot: &snapshot::Metadata,
+    parent: Option<&snapshot::Metadata>,
     remote: &remote::Any,
 ) -> Result<()> {
     let mut btrfs = Command::new("btrfs");

@@ -1,7 +1,5 @@
 use std::cmp::min;
 use std::collections::HashMap;
-use std::ffi::OsStr;
-use std::fmt::Write;
 use std::ops::Deref;
 use std::path::{Path, PathBuf};
 use std::{fmt, fs, io};
@@ -11,6 +9,8 @@ use module::Merge;
 use module::types::{Ordered, Overridable};
 use rusqlite::{Connection, OptionalExtension};
 use serde::Deserialize;
+
+use crate::util::*;
 
 ///////////////////////////////////////////////////////////////////////////////
 
@@ -79,10 +79,10 @@ impl Volume {
 
     pub fn open(&self) -> Result<OpenVolume<'_>> {
         let base_dir = self.path().join(".b2");
-        ok_if(io::ErrorKind::AlreadyExists, fs::create_dir(&base_dir))?;
+        io_ok_if(io::ErrorKind::AlreadyExists, fs::create_dir(&base_dir))?;
 
         let snapshots_dir = base_dir.join("snapshots");
-        ok_if(io::ErrorKind::AlreadyExists, fs::create_dir(&snapshots_dir))?;
+        io_ok_if(io::ErrorKind::AlreadyExists, fs::create_dir(&snapshots_dir))?;
 
         let db = rusqlite::Connection::open_with_flags(
             base_dir.join("volume.db"),
@@ -131,8 +131,11 @@ impl Deref for OpenVolume<'_> {
 }
 
 impl OpenVolume<'_> {
-    pub fn snapshot(&self, mut level: SnapshotLevel) -> Result<SnapshotBuilder<'_>> {
-        let last_level: Option<SnapshotLevel> = self
+    pub fn snapshot(
+        &self,
+        mut level: snapshot::Level,
+    ) -> Result<snapshot::Builder<'_, snapshot::New>> {
+        let last_level: Option<snapshot::Level> = self
             .db
             .query_one(
                 "SELECT level FROM snapshots WHERE state = 'S' ORDER BY ts DESC LIMIT 1",
@@ -144,7 +147,7 @@ impl OpenVolume<'_> {
 
         let new_level = match last_level {
             Some(last_level) => min(last_level.succ(), level),
-            None => SnapshotLevel::root(),
+            None => snapshot::Level::root(),
         };
 
         if new_level != level {
@@ -152,12 +155,10 @@ impl OpenVolume<'_> {
             level = new_level;
         }
 
-        let state = SnapshotState::New;
-
         self.db
             .execute(
                 "INSERT INTO snapshots (level, state) VALUES (?1, ?2)",
-                (level, state),
+                (level, snapshot::State::New),
             )
             .context("cannot insert new snapshot entry")?;
 
@@ -170,321 +171,313 @@ impl OpenVolume<'_> {
             })
             .context("cannot fetch snapshot info")?;
 
-        Ok(SnapshotBuilder {
-            inner: Snapshot {
-                volume: self,
-                meta: SnapshotMetadata::from_row((id, level, ts), self),
-            },
-            state,
-        })
+        Ok(snapshot::Builder::new(Snapshot::from_row(
+            (id, level, ts),
+            self,
+        )))
     }
 }
 
 ///////////////////////////////////////////////////////////////////////////////
 
-#[derive(Debug)]
-pub struct SnapshotBuilder<'a> {
-    inner: Snapshot<'a>,
-    state: SnapshotState,
-}
+pub mod snapshot {
+    use std::mem::ManuallyDrop;
+    use std::ptr;
 
-impl<'a> Deref for SnapshotBuilder<'a> {
-    type Target = Snapshot<'a>;
+    use crate::private::Sealed;
 
-    #[inline]
-    fn deref(&self) -> &Self::Target {
-        &self.inner
-    }
-}
+    use super::*;
 
-impl<'a> SnapshotBuilder<'a> {
-    pub fn taken(&mut self) -> Result<()> {
-        assert!(self.state != SnapshotState::New);
-        self.set_state(SnapshotState::Taken)
-    }
+    ///////////////////////////////////////////////////////////////////////////
 
-    pub fn secured(&mut self) -> Result<()> {
-        assert!(self.state != SnapshotState::Taken);
-        self.set_state(SnapshotState::Secure)
-    }
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize)]
+    pub struct Level(u32);
 
-    fn set_state(&mut self, state: SnapshotState) -> Result<()> {
-        self.inner.volume.db.execute(
-            "UPDATE snapshots SET state = ?2 WHERE id = ?1",
-            (self.id, state),
-        )?;
+    impl Level {
+        pub fn from_raw(x: u32) -> Self {
+            Self(x)
+        }
 
-        self.state = state;
-        Ok(())
-    }
-}
+        pub fn as_raw(self) -> u32 {
+            self.0
+        }
 
-impl Drop for SnapshotBuilder<'_> {
-    fn drop(&mut self) {
-        if self.state != SnapshotState::Secure {
-            let _ = self.set_state(SnapshotState::Failed);
+        pub fn root() -> Self {
+            Self(0)
+        }
+
+        pub fn pred(self) -> Self {
+            Self(self.0.saturating_sub(1))
+        }
+
+        pub fn succ(self) -> Self {
+            Self(self.0.saturating_add(1))
         }
     }
-}
 
-///////////////////////////////////////////////////////////////////////////////
-
-#[derive(Debug)]
-pub struct Snapshot<'a> {
-    volume: &'a OpenVolume<'a>,
-    meta: SnapshotMetadata,
-}
-
-impl<'a> Deref for Snapshot<'a> {
-    type Target = SnapshotMetadata;
-
-    #[inline]
-    fn deref(&self) -> &Self::Target {
-        &self.meta
-    }
-}
-
-impl<'a> Snapshot<'a> {
-    pub fn volume(&self) -> &OpenVolume<'a> {
-        self.volume
+    impl fmt::Display for Level {
+        fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            write!(f, "{}", self.0)
+        }
     }
 
-    pub fn parent(&self) -> Result<Option<Snapshot<'_>>> {
-        let row = self.volume.db.query_one("SELECT id, level, ts FROM snapshots WHERE level < ?1 AND ts < ?2 AND state = ?3 ORDER BY ts DESC LIMIT 1", (self.id, self.level, &self.ts, SnapshotState::Secure), |row| {
+    impl rusqlite::types::FromSql for Level {
+        fn column_result(
+            value: rusqlite::types::ValueRef<'_>,
+        ) -> rusqlite::types::FromSqlResult<Self> {
+            u32::column_result(value).map(Self)
+        }
+    }
+
+    impl rusqlite::types::ToSql for Level {
+        fn to_sql(&self) -> rusqlite::Result<rusqlite::types::ToSqlOutput<'_>> {
+            self.0.to_sql()
+        }
+    }
+
+    ///////////////////////////////////////////////////////////////////////////
+
+    #[derive(Debug, Clone)]
+    pub struct Metadata {
+        id: i64,
+        level: Level,
+        ts: String,
+        name: String,
+        path: PathBuf,
+    }
+
+    pub(super) type MetadataRow = (i64, Level, String);
+
+    impl Metadata {
+        pub(super) fn from_row((id, level, ts): MetadataRow, volume: &Volume) -> Self {
+            let name = format!(
+                "{}.{}.l{}",
+                escape_path(volume.path().as_os_str().as_encoded_bytes()),
+                ts,
+                level.as_raw()
+            );
+
+            let path = path_joins([
+                volume.path(),
+                Path::new(".b2"),
+                Path::new("snapshots"),
+                Path::new(&name),
+            ]);
+
+            Self {
+                id,
+                level,
+                ts,
+                name,
+                path,
+            }
+        }
+
+        pub fn level(&self) -> Level {
+            self.level
+        }
+
+        pub fn name(&self) -> &str {
+            &self.name
+        }
+
+        pub fn path(&self) -> &PathBuf {
+            &self.path
+        }
+    }
+
+    ///////////////////////////////////////////////////////////////////////////
+
+    #[derive(Debug)]
+    pub struct Snapshot<'a> {
+        volume: &'a OpenVolume<'a>,
+        meta: Metadata,
+    }
+
+    impl<'a> Deref for Snapshot<'a> {
+        type Target = Metadata;
+
+        #[inline]
+        fn deref(&self) -> &Self::Target {
+            &self.meta
+        }
+    }
+
+    impl<'a> Snapshot<'a> {
+        pub(super) fn from_row(row: MetadataRow, volume: &'a OpenVolume<'a>) -> Self {
+            Self {
+                volume,
+                meta: Metadata::from_row(row, volume),
+            }
+        }
+
+        pub fn volume(&self) -> &OpenVolume<'a> {
+            self.volume
+        }
+
+        pub fn parent(&self) -> Result<Option<Snapshot<'_>>> {
+            let row = self.volume.db.query_one("SELECT id, level, ts FROM snapshots WHERE level < ?1 AND ts < ?2 AND state = ?3 ORDER BY ts DESC LIMIT 1", (self.level, &self.ts, State::Secured), |row| {
             Ok((row.get(0)?, row.get(1)?, row.get(2)?))
         }) .optional().context("volume database")?;
 
-        Ok(row.map(|x| Self {
-            volume: self.volume,
-            meta: SnapshotMetadata::from_row(x, self.volume),
-        }))
-    }
-}
-
-///////////////////////////////////////////////////////////////////////////////
-
-#[derive(Debug, Clone)]
-pub struct SnapshotMetadata {
-    id: i64,
-    level: SnapshotLevel,
-    ts: String,
-    name: String,
-    path: PathBuf,
-}
-
-impl SnapshotMetadata {
-    fn from_row((id, level, ts): (i64, SnapshotLevel, String), volume: &Volume) -> Self {
-        let name = format_snapshot_file_name(volume, level, &ts);
-        let path = make_snapshot_path(volume, &name);
-
-        Self {
-            id,
-            level,
-            ts,
-            name,
-            path,
+            Ok(row.map(|x| Self {
+                volume: self.volume,
+                meta: Metadata::from_row(x, self.volume),
+            }))
         }
     }
 
-    pub fn level(&self) -> SnapshotLevel {
-        self.level
+    ///////////////////////////////////////////////////////////////////////////
+
+    // STATES:
+    //
+    // N -> T -> S
+    // |    |
+    // v    v
+    // `-------> F
+    //
+    // N (New): the db entry was created
+    // T (Taken): the snapshot was taken
+    // S (Secure): the snapshot has been secured to the remote
+    // F (Failed): something failed fatally
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum State {
+        New,
+        Taken,
+        Secured,
+        Failed,
     }
 
-    pub fn name(&self) -> &str {
-        &self.name
-    }
-
-    pub fn path(&self) -> &PathBuf {
-        &self.path
-    }
-}
-
-///////////////////////////////////////////////////////////////////////////////
-
-// STATES:
-//
-// N -> T -> S
-// |    |
-// v    v
-// `-------> F
-//
-// N (New): the db entry was created
-// T (Taken): the snapshot was taken
-// S (Secure): the snapshot has been secured to the remote
-// F (Failed): something failed fatally
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum SnapshotState {
-    New,
-    Taken,
-    Secure,
-    Failed,
-}
-
-impl rusqlite::types::FromSql for SnapshotState {
-    fn column_result(value: rusqlite::types::ValueRef<'_>) -> rusqlite::types::FromSqlResult<Self> {
-        let repr = String::column_result(value)?;
-        match repr.as_str() {
-            "N" => Ok(Self::New),
-            "T" => Ok(Self::Taken),
-            "S" => Ok(Self::Secure),
-            "F" => Ok(Self::Failed),
-            _ => Err(rusqlite::types::FromSqlError::InvalidType),
-        }
-    }
-}
-
-impl rusqlite::types::ToSql for SnapshotState {
-    fn to_sql(&self) -> rusqlite::Result<rusqlite::types::ToSqlOutput<'_>> {
-        match self {
-            Self::New => "N",
-            Self::Taken => "T",
-            Self::Secure => "S",
-            Self::Failed => "F",
-        }
-        .to_sql()
-    }
-}
-
-///////////////////////////////////////////////////////////////////////////////
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize)]
-pub struct SnapshotLevel(u32);
-
-impl SnapshotLevel {
-    pub fn from_raw(x: u32) -> Self {
-        Self(x)
-    }
-
-    pub fn as_raw(self) -> u32 {
-        self.0
-    }
-
-    pub fn root() -> Self {
-        Self(0)
-    }
-
-    pub fn pred(self) -> Self {
-        Self(self.0.saturating_sub(1))
-    }
-
-    pub fn succ(self) -> Self {
-        Self(self.0.saturating_add(1))
-    }
-}
-
-impl fmt::Display for SnapshotLevel {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}", self.0)
-    }
-}
-
-impl rusqlite::types::FromSql for SnapshotLevel {
-    fn column_result(value: rusqlite::types::ValueRef<'_>) -> rusqlite::types::FromSqlResult<Self> {
-        u32::column_result(value).map(Self)
-    }
-}
-
-impl rusqlite::types::ToSql for SnapshotLevel {
-    fn to_sql(&self) -> rusqlite::Result<rusqlite::types::ToSqlOutput<'_>> {
-        self.0.to_sql()
-    }
-}
-
-///////////////////////////////////////////////////////////////////////////////
-
-// TODO: maybe inline these?
-fn format_snapshot_file_name(volume: &Volume, level: SnapshotLevel, ts: &str) -> String {
-    format!(
-        "{}.{}.l{}",
-        escape_path(volume.path().as_os_str()),
-        ts,
-        level.as_raw()
-    )
-}
-
-struct escape_path<'a>(&'a OsStr);
-
-impl fmt::Display for escape_path<'_> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let bytes = self.0.as_encoded_bytes().iter().copied();
-
-        let mut prev = None;
-        for c in bytes {
-            match c {
-                b'/' => {
-                    if prev.is_some_and(|x| x != b'/') {
-                        f.write_char('-')?;
-                    } else {
-                        // skip
-                    }
-                }
-
-                b'.' if prev.is_none() => {
-                    write!(f, "\\x{c:02x}")?;
-                }
-
-                _ => {
-                    if c.is_ascii_alphanumeric() || c == b':' || c == b'_' || c == b'.' {
-                        f.write_char(c as char)?;
-                    } else {
-                        write!(f, "\\x{c:02x}")?
-                    }
-                }
+    impl rusqlite::types::FromSql for State {
+        fn column_result(
+            value: rusqlite::types::ValueRef<'_>,
+        ) -> rusqlite::types::FromSqlResult<Self> {
+            let repr = String::column_result(value)?;
+            match repr.as_str() {
+                "N" => Ok(Self::New),
+                "T" => Ok(Self::Taken),
+                "S" => Ok(Self::Secured),
+                "F" => Ok(Self::Failed),
+                _ => Err(rusqlite::types::FromSqlError::InvalidType),
             }
+        }
+    }
 
-            prev = Some(c);
+    impl rusqlite::types::ToSql for State {
+        fn to_sql(&self) -> rusqlite::Result<rusqlite::types::ToSqlOutput<'_>> {
+            match self {
+                Self::New => "N",
+                Self::Taken => "T",
+                Self::Secured => "S",
+                Self::Failed => "F",
+            }
+            .to_sql()
+        }
+    }
+
+    ///////////////////////////////////////////////////////////////////////////
+
+    pub trait BuilderState: Sealed + Sized {
+        #[doc(hidden)]
+        fn __drop(me: &mut Builder<'_, Self>);
+    }
+
+    #[derive(Debug)]
+    pub struct Builder<'a, S>
+    where
+        S: BuilderState,
+    {
+        inner: Snapshot<'a>,
+        state: S,
+    }
+
+    pub struct New;
+    impl Sealed for New {}
+    impl BuilderState for New {
+        fn __drop(me: &mut Builder<'_, Self>) {
+            let _ = me.set_state(State::Failed);
+        }
+    }
+
+    pub struct Taken;
+    impl Sealed for Taken {}
+    impl BuilderState for Taken {
+        fn __drop(me: &mut Builder<'_, Self>) {
+            let _ = me.set_state(State::Failed);
+        }
+    }
+
+    pub struct Secured;
+    impl Sealed for Secured {}
+    impl BuilderState for Secured {
+        fn __drop(_: &mut Builder<'_, Self>) {}
+    }
+
+    impl<'a, S> Deref for Builder<'a, S>
+    where
+        S: BuilderState,
+    {
+        type Target = Snapshot<'a>;
+
+        #[inline]
+        fn deref(&self) -> &Self::Target {
+            &self.inner
+        }
+    }
+
+    impl<'a, S> Builder<'a, S>
+    where
+        S: BuilderState,
+    {
+        fn set_state(&mut self, state: State) -> Result<()> {
+            self.inner.volume.db.execute(
+                "UPDATE snapshots SET state = ?2 WHERE id = ?1",
+                (self.id, state),
+            )?;
+
+            Ok(())
         }
 
-        Ok(())
+        fn transition<T, F>(self, f: F) -> Builder<'a, T>
+        where
+            T: BuilderState,
+            F: FnOnce(S) -> T,
+        {
+            let me = ManuallyDrop::new(self);
+
+            Builder {
+                inner: unsafe { ptr::read(&me.inner) },
+                state: f(unsafe { ptr::read(&me.state) }),
+            }
+        }
+    }
+
+    impl<'a> Builder<'a, New> {
+        pub(super) fn new(inner: Snapshot<'a>) -> Self {
+            Self { inner, state: New }
+        }
+
+        pub fn taken(mut self) -> Result<Builder<'a, Taken>> {
+            self.set_state(State::Taken)?;
+            Ok(self.transition(|_| Taken))
+        }
+    }
+
+    impl<'a> Builder<'a, Taken> {
+        pub fn secured(mut self) -> Result<Builder<'a, Secured>> {
+            self.set_state(State::Secured)?;
+            Ok(self.transition(|_| Secured))
+        }
+    }
+
+    impl<S> Drop for Builder<'_, S>
+    where
+        S: BuilderState,
+    {
+        fn drop(&mut self) {
+            S::__drop(self)
+        }
     }
 }
 
-// fn escape_path(x: &OsStr) -> String {
-//     let mut out = String::with_capacity(x.len());
-//     let bytes = x.as_encoded_bytes().iter().copied();
-
-//     let mut prev = None;
-//     for c in bytes {
-//         match c {
-//             b'/' => {
-//                 if prev.is_some_and(|x| x != b'/') {
-//                     out.push('-');
-//                 } else {
-//                     // skip
-//                 }
-//             }
-
-//             b'.' if prev.is_none() => {
-//                 write!(&mut out, "\\x{c:02x}").expect("String never fails");
-//             }
-
-//             _ => {
-//                 if c.is_ascii_alphanumeric() || c == b':' || c == b'_' || c == b'.' {
-//                     out.push(c as char);
-//                 } else {
-//                     write!(&mut out, "\\x{c:02x}").expect("String never fails");
-//                 }
-//             }
-//         }
-
-//         prev = Some(c);
-//     }
-
-//     out
-// }
-
-fn make_snapshot_path(volume: &Volume, name: &str) -> PathBuf {
-    let mut out = volume.path().to_path_buf();
-    out.push(".b2");
-    out.push("snapshots");
-    out.push(name);
-    out
-}
-
-fn ok_if(kind: io::ErrorKind, r: io::Result<()>) -> io::Result<()> {
-    match r {
-        Ok(()) => Ok(()),
-        Err(e) if e.kind() == kind => Ok(()),
-        Err(e) => Err(e),
-    }
-}
+pub use self::snapshot::Snapshot;

@@ -7,7 +7,7 @@ use module::Merge;
 use module::types::Overridable;
 use serde::Deserialize;
 
-use crate::volume::SnapshotMetadata;
+use crate::volume::snapshot::Metadata;
 
 use super::Remote;
 
@@ -39,7 +39,7 @@ impl TryFrom<Config> for File {
 impl<'a> Remote<'a> for File {
     type Upload = Upload;
 
-    fn upload(&'a self, snapshot: &SnapshotMetadata) -> io::Result<Self::Upload> {
+    fn upload(&'a self, snapshot: &Metadata) -> io::Result<Self::Upload> {
         let path = self.root.join(snapshot.name());
 
         let f = fs::File::options()

@@ -3,7 +3,7 @@ use std::io::{self, Write};
 use module::Merge;
 use serde::Deserialize;
 
-use crate::volume::SnapshotMetadata;
+use crate::volume::snapshot::Metadata;
 
 use super::{Remote, file};
 
@@ -49,7 +49,7 @@ impl TryFrom<Config> for Any {
 impl<'a> Remote<'a> for Any {
     type Upload = Upload;
 
-    fn upload(&'a self, snapshot: &SnapshotMetadata) -> io::Result<Self::Upload> {
+    fn upload(&'a self, snapshot: &Metadata) -> io::Result<Self::Upload> {
         match self {
             Self::File(x) => x.upload(snapshot).map(Upload::File),
         }
