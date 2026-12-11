@@ -1,5 +1,6 @@
 use std::cmp::min;
 use std::collections::HashMap;
+use std::iter::FusedIterator;
 use std::mem::ManuallyDrop;
 use std::ops::Deref;
 use std::path::{Path, PathBuf};
@@ -8,7 +9,8 @@ use std::{fmt, fs, io, ptr};
 use anyhow::{Context, Result};
 use module::Merge;
 use module::types::{Ordered, Overridable};
-use rusqlite::{Connection, OptionalExtension};
+use rusqlite::fallible_streaming_iterator::FallibleStreamingIterator;
+use rusqlite::{Connection, OptionalExtension, Rows, Statement};
 use serde::Deserialize;
 
 use crate::private::Sealed;
@@ -487,3 +489,67 @@ pub mod snapshot {
 }
 
 pub use self::snapshot::Snapshot;
+
+///////////////////////////////////////////////////////////////////////////////
+
+#[derive(Debug)]
+pub struct List<'a> {
+    volume: &'a OpenVolume<'a>,
+    stmt: Option<Statement<'a>>,
+}
+
+impl OpenVolume<'_> {
+    pub fn list<'a>(&'a self) -> List<'a> {
+        List {
+            volume: self,
+            stmt: None,
+        }
+    }
+}
+
+impl List<'_> {
+    pub fn finish<'a>(&'a mut self) -> Result<Snapshots<'a>> {
+        let stmt = self.stmt.insert(
+            self.volume
+                .db
+                .prepare("SELECT * FROM snapshots ORDER BY ts")
+                .context("cannot prepare statement")?,
+        );
+
+        let rows = stmt.query([]).context("cannot execute query")?;
+
+        Ok(Snapshots {
+            volume: self.volume,
+            rows,
+        })
+    }
+}
+
+pub struct Snapshots<'a> {
+    volume: &'a OpenVolume<'a>,
+    rows: Rows<'a>,
+}
+
+impl<'a> Iterator for Snapshots<'a> {
+    type Item = Result<Snapshot<'a>>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        let row = match self.rows.next().transpose()? {
+            Ok(x) => x,
+            Err(e) => return Some(Err(e.into())),
+        };
+
+        let id = row.get_unwrap(0);
+        let level = row.get_unwrap(1);
+        let ts = row.get_unwrap(2);
+
+        let snapshot = Snapshot::from_row((id, level, ts), self.volume);
+        Some(Ok(snapshot))
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        self.rows.size_hint()
+    }
+}
+
+impl FusedIterator for Snapshots<'_> {}

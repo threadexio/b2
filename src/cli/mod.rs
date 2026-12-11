@@ -13,6 +13,7 @@ use crate::config::Config;
 ///////////////////////////////////////////////////////////////////////////////
 
 pub mod snapshot;
+pub mod tree;
 
 ///////////////////////////////////////////////////////////////////////////////
 
@@ -52,6 +53,7 @@ pub enum LogLevel {
 #[derive(Debug, clap::Subcommand)]
 pub enum Command {
     Snapshot(snapshot::Args),
+    Tree(tree::Args),
 }
 
 const DEFAULT_LOG_LEVEL: &str = cfg_select! {
@@ -94,6 +96,7 @@ pub fn run() -> ExitCode {
         let all = (&args, Mut::from(config));
         match args.command {
             Command::Snapshot(ref x) => apply(snapshot::run, all.extend(x)),
+            Command::Tree(ref x) => apply(tree::run, all.extend(x)),
         }
     }
 
