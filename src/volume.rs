@@ -164,15 +164,15 @@ impl OpenVolume<'_> {
 
         let id = self.db.last_insert_rowid();
 
-        let (ts,): (String,) = self
+        let (ts, state): (String, snapshot::State) = self
             .db
             .query_one("SELECT ts FROM snapshots WHERE id = ?1", [id], |row| {
-                Ok((row.get(0)?,))
+                Ok((row.get_unwrap(0), row.get_unwrap(1)))
             })
             .context("cannot fetch snapshot info")?;
 
         Ok(snapshot::Builder::new(Snapshot::from_row(
-            (id, level, ts),
+            (id, level, ts, state),
             self,
         )))
     }
@@ -235,14 +235,15 @@ pub mod snapshot {
         id: i64,
         level: Level,
         ts: String,
+        state: State,
         name: String,
         path: PathBuf,
     }
 
-    pub(super) type MetadataRow = (i64, Level, String);
+    pub(super) type MetadataRow = (i64, Level, String, State);
 
     impl Metadata {
-        pub(super) fn from_row((id, level, ts): MetadataRow, volume: &Volume) -> Self {
+        pub(super) fn from_row((id, level, ts, state): MetadataRow, volume: &Volume) -> Self {
             let name = format!(
                 "{}.{}.l{}",
                 escape_path(volume.path().as_os_str().as_encoded_bytes()),
@@ -261,6 +262,7 @@ pub mod snapshot {
                 id,
                 level,
                 ts,
+                state,
                 name,
                 path,
             }
@@ -268,6 +270,10 @@ pub mod snapshot {
 
         pub fn level(&self) -> Level {
             self.level
+        }
+
+        pub fn state(&self) -> State {
+            self.state
         }
 
         pub fn name(&self) -> &str {
@@ -314,7 +320,7 @@ pub mod snapshot {
                 .db
                 .query_one(
                     "
-                SELECT id, level, ts
+                SELECT id, level, ts, state
                 FROM snapshots
                 WHERE level < ?1
                   AND ts < ?2
@@ -323,7 +329,14 @@ pub mod snapshot {
                 LIMIT 1
                     ",
                     (self.level, &self.ts, State::Secured),
-                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                    |row| {
+                        Ok((
+                            row.get_unwrap(0),
+                            row.get_unwrap(1),
+                            row.get_unwrap(2),
+                            row.get_unwrap(3),
+                        ))
+                    },
                 )
                 .optional()
                 .context("volume database")?;
@@ -354,6 +367,28 @@ pub mod snapshot {
         Taken,
         Secured,
         Failed,
+    }
+
+    impl State {
+        #[must_use]
+        pub fn is_new(&self) -> bool {
+            matches!(self, Self::New)
+        }
+
+        #[must_use]
+        pub fn is_taken(&self) -> bool {
+            matches!(self, Self::Taken)
+        }
+
+        #[must_use]
+        pub fn is_secured(&self) -> bool {
+            matches!(self, Self::Secured)
+        }
+
+        #[must_use]
+        pub fn is_failed(&self) -> bool {
+            matches!(self, Self::Failed)
+        }
     }
 
     impl rusqlite::types::FromSql for State {
@@ -542,8 +577,9 @@ impl<'a> Iterator for Snapshots<'a> {
         let id = row.get_unwrap(0);
         let level = row.get_unwrap(1);
         let ts = row.get_unwrap(2);
+        let state = row.get_unwrap(3);
 
-        let snapshot = Snapshot::from_row((id, level, ts), self.volume);
+        let snapshot = Snapshot::from_row((id, level, ts, state), self.volume);
         Some(Ok(snapshot))
     }
 

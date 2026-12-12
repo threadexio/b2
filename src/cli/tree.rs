@@ -1,12 +1,14 @@
+use std::fmt;
 use std::io::Write;
 use std::process::ExitCode;
 
 use anyhow::{Context, Result};
 use magic_args::Mut;
 
+use crate::cli::Output;
 use crate::config::Config;
-use crate::volume::Snapshots;
 use crate::volume::snapshot::Level;
+use crate::volume::{Snapshot, Snapshots, snapshot};
 
 ///////////////////////////////////////////////////////////////////////////////
 
@@ -23,7 +25,7 @@ pub struct Args {
 
 ///////////////////////////////////////////////////////////////////////////////
 
-pub fn run(args: &Args, config: Mut<Config>) -> Result<ExitCode> {
+pub fn run(global: &super::Args, args: &Args, config: Mut<Config>) -> Result<ExitCode> {
     let volume = config
         .volumes
         .get(&args.volume)
@@ -34,11 +36,11 @@ pub fn run(args: &Args, config: Mut<Config>) -> Result<ExitCode> {
     let mut snapshots = volume.list();
     let snapshots = snapshots.finish().context("cannot list snapshots")?;
 
-    format_tree(snapshots, &mut std::io::stdout())?;
+    format_tree(snapshots, &mut std::io::stderr(), global.output)?;
     Ok(ExitCode::SUCCESS)
 }
 
-fn format_tree(snapshots: Snapshots<'_>, out: &mut dyn Write) -> Result<()> {
+fn format_tree(snapshots: Snapshots<'_>, out: &mut dyn Write, output: Output) -> Result<()> {
     let mut snapshots = snapshots.peekable();
 
     while let Some(r) = snapshots.next() {
@@ -53,14 +55,51 @@ fn format_tree(snapshots: Snapshots<'_>, out: &mut dyn Write) -> Result<()> {
             }
 
             for _ in 1..snapshot.level().as_raw() {
-                write!(out, "──")?;
+                write!(out, "────")?;
             }
 
             write!(out, "─ ")?;
         }
 
-        writeln!(out, "{}", snapshot.name())?;
+        writeln!(out, "{}", format_snapshot(&snapshot, output))?;
     }
 
     Ok(())
+}
+
+#[expect(non_camel_case_types)]
+struct format_snapshot<'a>(&'a Snapshot<'a>, Output);
+
+impl fmt::Display for format_snapshot<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.1 {
+            Output::HumanPretty => {
+                let style = match self.0.state() {
+                    snapshot::State::New => nu_ansi_term::Style::new()
+                        .fg(nu_ansi_term::Color::LightBlue)
+                        .underline(),
+
+                    snapshot::State::Taken => nu_ansi_term::Style::new()
+                        .fg(nu_ansi_term::Color::LightYellow)
+                        .underline(),
+
+                    snapshot::State::Secured => {
+                        nu_ansi_term::Style::new().fg(nu_ansi_term::Color::LightGreen)
+                    }
+
+                    snapshot::State::Failed => nu_ansi_term::Style::new()
+                        .fg(nu_ansi_term::Color::LightRed)
+                        .underline(),
+                };
+
+                write!(f, "{}{}{}", style.prefix(), self.0.name(), style.suffix())
+            }
+
+            Output::Human => {
+                write!(f, "{}", self.0.name())
+            }
+
+            _ => todo!(),
+        }
+    }
 }

@@ -1,3 +1,4 @@
+use std::io::IsTerminal;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -24,8 +25,20 @@ pub struct Args {
         help = "Set the maximum logging level.",
         value_name = "LOG_LEVEL",
         default_value = DEFAULT_LOG_LEVEL,
+        require_equals = true,
     )]
-    log_level: LogLevel,
+    pub log_level: LogLevel,
+
+    #[clap(
+        long,
+        help = "When to use colored output.",
+        value_name = "WHEN",
+        default_value = "auto",
+        num_args = 0..=1,
+        require_equals = true,
+        default_missing_value = "auto",
+    )]
+    pub color: Color,
 
     #[clap(
         long,
@@ -34,13 +47,16 @@ pub struct Args {
         default_value = DEFAULT_CONFIG_PATH,
         value_hint = clap::ValueHint::FilePath
     )]
-    config: PathBuf,
+    pub config: PathBuf,
 
     #[clap(subcommand)]
-    command: Command,
+    pub command: Command,
+
+    #[clap(skip)]
+    pub output: Output,
 }
 
-#[derive(Debug, Clone, clap::ValueEnum)]
+#[derive(Debug, Clone, Copy, clap::ValueEnum)]
 pub enum LogLevel {
     None,
     Error,
@@ -50,10 +66,24 @@ pub enum LogLevel {
     Trace,
 }
 
+#[derive(Debug, Clone, Copy, clap::ValueEnum)]
+pub enum Color {
+    Auto,
+    Never,
+    Always,
+}
+
 #[derive(Debug, clap::Subcommand)]
 pub enum Command {
     Snapshot(snapshot::Args),
     Tree(tree::Args),
+}
+
+#[derive(Debug, Default, Clone, Copy)]
+pub enum Output {
+    HumanPretty,
+    #[default]
+    Human,
 }
 
 const DEFAULT_LOG_LEVEL: &str = cfg_select! {
@@ -69,7 +99,19 @@ const DEFAULT_CONFIG_PATH: &str = cfg_select! {
 ///////////////////////////////////////////////////////////////////////////////
 
 pub fn run() -> ExitCode {
-    let args = Args::parse();
+    let mut args = Args::parse();
+
+    args.output = match args.color {
+        Color::Auto => {
+            if std::io::stderr().is_terminal() {
+                Output::HumanPretty
+            } else {
+                Output::Human
+            }
+        }
+        Color::Always => Output::HumanPretty,
+        Color::Never => Output::Human,
+    };
 
     tracing_subscriber::registry()
         .with(match args.log_level {
@@ -83,7 +125,9 @@ pub fn run() -> ExitCode {
         .with(
             tracing_subscriber::fmt::layer()
                 .compact()
-                .with_writer(std::io::stderr),
+                .with_writer(std::io::stderr)
+                .with_ansi(matches!(args.output, Output::HumanPretty))
+                .with_ansi_sanitization(false),
         )
         .init();
 
