@@ -40,7 +40,14 @@ impl TryFrom<(String, Config)> for Volume {
 
     fn try_from((name, x): (String, Config)) -> Result<Self, Self::Error> {
         Ok(Self {
-            name: x.name.map(Overridable::into_value).unwrap_or(name),
+            name: escape_path(
+                x.name
+                    .as_ref()
+                    .map(Overridable::as_ref)
+                    .unwrap_or(&name)
+                    .as_bytes(),
+            )
+            .to_string(),
 
             path: x
                 .path
@@ -244,12 +251,7 @@ pub mod snapshot {
 
     impl Metadata {
         pub(super) fn from_row((id, level, ts, state): MetadataRow, volume: &Volume) -> Self {
-            let name = format!(
-                "{}.{}.l{}",
-                escape_path(volume.path().as_os_str().as_encoded_bytes()),
-                ts,
-                level.as_raw()
-            );
+            let name = format!("{}.{}.l{}", volume.name(), ts, level.as_raw());
 
             let path = path_joins([
                 volume.path(),
