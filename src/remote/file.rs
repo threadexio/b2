@@ -9,12 +9,12 @@ use serde::Deserialize;
 
 use crate::volume::snapshot::Metadata;
 
-use super::Remote;
+use super::RemoteImpl;
 
 ///////////////////////////////////////////////////////////////////////////////
 
 #[derive(Debug)]
-pub struct File {
+pub struct Remote {
     pub root: PathBuf,
 }
 
@@ -23,7 +23,7 @@ pub struct Config {
     pub root: Option<Overridable<PathBuf>>,
 }
 
-impl TryFrom<Config> for File {
+impl TryFrom<Config> for Remote {
     type Error = anyhow::Error;
 
     fn try_from(x: Config) -> Result<Self, Self::Error> {
@@ -36,7 +36,7 @@ impl TryFrom<Config> for File {
     }
 }
 
-impl<'a> Remote<'a> for File {
+impl<'a> RemoteImpl<'a> for Remote {
     type Upload = Upload;
 
     fn upload(&'a self, snapshot: &Metadata) -> io::Result<Self::Upload> {

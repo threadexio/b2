@@ -9,11 +9,13 @@ mod private {
     pub trait Sealed {}
 }
 
+#[macro_use]
+mod util;
+
 mod btrfs;
 mod cli;
 mod config;
 mod remote;
-mod util;
 mod volume;
 
 ///////////////////////////////////////////////////////////////////////////////

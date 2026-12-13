@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::path::Path;
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use module::Merge;
 use module::types::Overridable;
 use serde::Deserialize;
@@ -12,7 +12,7 @@ use crate::{remote, volume};
 
 #[derive(Debug)]
 pub struct Config {
-    pub remotes: HashMap<String, remote::any::Any>,
+    pub remotes: HashMap<String, remote::Remote>,
     pub volumes: HashMap<String, volume::Volume>,
 }
 
@@ -27,22 +27,18 @@ impl Config {
                 .remotes
                 .into_iter()
                 .filter(|(_, remote)| remote.enable.as_deref().copied().unwrap_or(true))
-                .map(|(name, remote)| {
-                    remote::any::Any::try_from(remote.inner)
-                        .with_context(|| format!("remote '{name}'"))
-                        .map(|x| (name, x))
-                })
+                .map(|(name, remote)| (name, remote.inner))
+                .map(remote::Remote::try_from)
+                .map(|remote| remote.map(|x| (x.name().to_owned(), x)))
                 .collect::<Result<_>>()?,
 
             volumes: x
                 .volumes
                 .into_iter()
                 .filter(|(_, volume)| volume.enable.as_deref().copied().unwrap_or(true))
-                .map(|(name, volume)| {
-                    volume::Volume::try_from((name.clone(), volume.inner))
-                        .with_context(|| format!("volume '{name}'"))
-                        .map(|x| (x.name().to_owned(), x))
-                })
+                .map(|(name, volume)| (name, volume.inner))
+                .map(volume::Volume::try_from)
+                .map(|volume| volume.map(|x| (x.name().to_owned(), x)))
                 .collect::<Result<_>>()?,
         })
     }
@@ -69,7 +65,7 @@ mod file {
         pub enable: Option<Overridable<bool>>,
 
         #[serde(flatten)]
-        pub inner: remote::any::Config,
+        pub inner: remote::Config,
     }
 
     #[derive(Debug, Deserialize, Merge)]

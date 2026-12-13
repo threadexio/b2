@@ -5,14 +5,32 @@ use serde::Deserialize;
 
 use crate::volume::snapshot::Metadata;
 
-use super::{Remote, file};
+use super::{RemoteImpl, file};
 
 ///////////////////////////////////////////////////////////////////////////////
 
 #[derive(Debug)]
 pub enum Any {
-    File(file::File),
+    File(file::Remote),
 }
+
+impl Any {
+    pub fn as_file(&self) -> Option<&file::Remote> {
+        match self {
+            Self::File(x) => Some(x),
+            _ => None,
+        }
+    }
+
+    pub fn as_file_mut(&mut self) -> Option<&mut file::Remote> {
+        match self {
+            Self::File(x) => Some(x),
+            _ => None,
+        }
+    }
+}
+
+///////////////////////////////////////////////////////////////////////////////
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "kebab-case", tag = "type")]
@@ -46,7 +64,9 @@ impl TryFrom<Config> for Any {
     }
 }
 
-impl<'a> Remote<'a> for Any {
+///////////////////////////////////////////////////////////////////////////////
+
+impl<'a> RemoteImpl<'a> for Any {
     type Upload = Upload;
 
     fn upload(&'a self, snapshot: &Metadata) -> io::Result<Self::Upload> {

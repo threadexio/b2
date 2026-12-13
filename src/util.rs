@@ -221,3 +221,8 @@ COMMIT;
 
     Ok(())
 }
+
+macro_rules! try2 {
+    (move $e:expr) => {{ (move || $e)() }};
+    ($e:expr) => {{ (|| $e)() }};
+}

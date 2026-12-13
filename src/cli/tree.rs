@@ -98,8 +98,6 @@ impl fmt::Display for format_snapshot<'_> {
             Output::Human => {
                 write!(f, "{}", self.0.name())
             }
-
-            _ => todo!(),
         }
     }
 }

@@ -8,7 +8,7 @@ use magic_args::Mut;
 
 use crate::btrfs::Btrfs;
 use crate::config::Config;
-use crate::remote::{self, Remote};
+use crate::remote::Remote;
 use crate::util::*;
 use crate::volume::snapshot::{self, Level};
 
@@ -132,7 +132,7 @@ fn upload_snapshot(
     btrfs: &Btrfs,
     snapshot: &snapshot::Metadata,
     parent: Option<&snapshot::Metadata>,
-    remote: &remote::Any,
+    remote: &Remote,
 ) -> Result<()> {
     let mut snapshot_stream = btrfs
         .send(snapshot.path())
