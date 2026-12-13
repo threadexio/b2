@@ -19,6 +19,12 @@ pub mod tree;
 ///////////////////////////////////////////////////////////////////////////////
 
 #[derive(Debug, Parser)]
+#[clap(
+    name = env!("CARGO_BIN_NAME"),
+    version = env!("CARGO_PKG_VERSION"),
+    author = env!("CARGO_PKG_AUTHORS"),
+    about = env!("CARGO_PKG_DESCRIPTION").trim()
+)]
 pub struct Args {
     #[clap(
         long,

@@ -11,6 +11,7 @@ use crate::volume::snapshot::Level;
 ///////////////////////////////////////////////////////////////////////////////
 
 #[derive(Debug, clap::Args)]
+#[clap(about = "Snapshot a specified volume.")]
 pub struct Args {
     #[clap(
         long,

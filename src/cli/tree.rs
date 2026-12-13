@@ -13,6 +13,7 @@ use crate::volume::{Snapshot, Snapshots, snapshot};
 ///////////////////////////////////////////////////////////////////////////////
 
 #[derive(Debug, clap::Args)]
+#[clap(about = "Print a tree representation of the snapshots of a volume.")]
 pub struct Args {
     #[clap(
         long,
