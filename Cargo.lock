@@ -68,6 +68,24 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2cb931c189b85683d69a5cfad41d4d418671e1ac413dd209f3f2fc31e3cfd902"
 
 [[package]]
+name = "b2"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "btrfs-uapi",
+ "clap",
+ "libc",
+ "magic-args",
+ "module",
+ "module-util",
+ "nu-ansi-term",
+ "rusqlite",
+ "serde",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
 name = "bindgen"
 version = "0.72.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -389,24 +407,6 @@ name = "heck"
 version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2304e00983f87ffb38b55b444b5e3b60a884b5d30c0fca7d82fe33449bbe55ea"
-
-[[package]]
-name = "hello-world"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "btrfs-uapi",
- "clap",
- "libc",
- "magic-args",
- "module",
- "module-util",
- "nu-ansi-term",
- "rusqlite",
- "serde",
- "tracing",
- "tracing-subscriber",
-]
 
 [[package]]
 name = "indexmap"

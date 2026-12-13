@@ -1,21 +1,28 @@
 [package]
-name = "hello-world"
+name = "b2"
 version = "0.1.0"
+authors = [ "threadexio" ]
 edition = "2024"
+description = '''
+An incremental backup system based on BTRFS subvolumes.
+'''
+readme = "README.md"
+repository = "https://git.31c0.org/threadexio/b2"
+license = "GPL-3.0-or-later"
 
 [dependencies]
-anyhow = "1.0.105"
-btrfs-uapi = "0.13.0"
+anyhow = { version = "1" }
+btrfs-uapi = { version = "0.13.0" }
 clap = { version = "4.6.10", features = ["derive"] }
-libc = "0.2.191"
-magic-args = "0.1.4"
+libc = { version = "0.2" }
+magic-args = { version = "0.1.4" }
 module = { version = "0.4.0", features = ["derive", "serde"] }
 module-util = { version = "0.4.0", features = ["serde", "toml"] }
-nu-ansi-term = "0.50.3"
-rusqlite = "0.43.0"
-serde = { version = "1.0.229", features = ["derive"] }
-tracing = "0.1.44"
-tracing-subscriber = "0.3.23"
+nu-ansi-term = { version = "0.50" }
+rusqlite = { version = "0.43" }
+serde = { version = "1.0", features = ["derive"] }
+tracing = { version = "0.1" }
+tracing-subscriber = { version = "0.3" }
 
 [lints.rust]
 rust_2018_idioms = { level = "warn", priority = -1 }
