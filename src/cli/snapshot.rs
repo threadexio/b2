@@ -1,7 +1,7 @@
 use std::process::ExitCode;
 use std::{io, thread};
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use magic_args::Mut;
 
 use crate::config::Config;
@@ -97,6 +97,8 @@ pub fn run(args: &Args, config: Mut<Config>) -> Result<ExitCode> {
 
     if secured {
         snapshot.secured().context("cannot secure snapshot")?;
+    } else {
+        bail!("no remotes have a complete copy of the snapshot");
     }
 
     Ok(ExitCode::SUCCESS)
