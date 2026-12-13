@@ -19,7 +19,15 @@ let
     pname = manifest.package.name;
     inherit (manifest.package) version;
 
-    src = craneLib.cleanCargoSource ./../..;
+    src = with lib.fileset; toSource {
+      root = ./../..;
+
+      fileset = unions [
+        (craneLib.fileset.commonCargoSources ./../..)
+        ./../../src/volume/migrations
+      ];
+    };
+
     strictDeps = true;
 
     buildInputs = [
