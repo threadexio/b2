@@ -164,12 +164,6 @@ impl fmt::Display for escape_path<'_> {
 
 ///////////////////////////////////////////////////////////////////////////////
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum Or<A, B> {
-    Left(A),
-    Right(B),
-}
-
 pub fn io_ok_if(kind: io::ErrorKind, r: io::Result<()>) -> io::Result<()> {
     match r {
         Ok(()) => Ok(()),
@@ -225,4 +219,20 @@ COMMIT;
 macro_rules! try2 {
     (move $e:expr) => {{ (move || $e)() }};
     ($e:expr) => {{ (|| $e)() }};
+}
+
+pub fn cvt(r: i32) -> io::Result<i32> {
+    if r < 0 {
+        Err(io::Error::last_os_error())
+    } else {
+        Ok(r)
+    }
+}
+
+pub fn cvt2(r: isize) -> io::Result<isize> {
+    if r < 0 {
+        Err(io::Error::last_os_error())
+    } else {
+        Ok(r)
+    }
 }

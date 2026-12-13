@@ -268,7 +268,8 @@ impl<'a> StreamBuilder<'a> {
             .flatten();
 
         let inner = Btrfs::default()
-            .send(self.snapshot.path())
+            .subvolume(self.snapshot.path())
+            .send()
             .parent(parent.as_ref().map(|x| x.path()))
             .open()?;
 

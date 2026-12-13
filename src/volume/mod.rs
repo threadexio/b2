@@ -110,7 +110,10 @@ impl Volume {
 impl Volume {
     pub fn open(&self) -> Result<OpenVolume<'_>> {
         let base_dir = self.path().join(".b2");
-        io_ok_if(io::ErrorKind::AlreadyExists, fs::create_dir(&base_dir))?;
+        io_ok_if(
+            io::ErrorKind::AlreadyExists,
+            Btrfs::default().subvolume(&base_dir).create().finish(),
+        )?;
 
         let snapshots_dir = base_dir.join("snapshots");
         io_ok_if(io::ErrorKind::AlreadyExists, fs::create_dir(&snapshots_dir))?;
@@ -194,7 +197,8 @@ impl OpenVolume<'_> {
         let mut snapshot = Snapshot::from_row((id, level, ts, State::New), self);
 
         Btrfs::default()
-            .snapshot(self.path(), snapshot.path())
+            .subvolume(self.path())
+            .snapshot(snapshot.path())
             .read_only(true)
             .finish()?;
 

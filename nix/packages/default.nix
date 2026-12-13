@@ -7,6 +7,8 @@
   pkg-config,
   sqlite,
   libiconv,
+  llvmPackages,
+  linuxHeaders,
   ...
 }:
 
@@ -29,6 +31,9 @@ let
       sqlite.dev
     ]
     ++ (lib.optionals stdenv.hostPlatform.isDarwin [ libiconv ]);
+
+    LIBCLANG_PATH = lib.makeLibraryPath [ llvmPackages.libclang ];
+    BINDGEN_EXTRA_CLANG_ARGS = lib.concatStringsSep " " [ "-I${linuxHeaders}/include" ];
 
     meta = {
       description = manifest.package.description or null;

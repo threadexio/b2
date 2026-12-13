@@ -1,37 +1,68 @@
-use std::io::{self, Read};
+use std::ffi::{CString, OsStr};
+use std::io::{self, PipeReader, Read};
+use std::marker::PhantomData;
+use std::os::fd::{AsFd, AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::path::Path;
-use std::process::{Child, ChildStdout, Command, Stdio};
+use std::thread::{self, JoinHandle};
 
-use crate::util::ExitStatusExt;
+use btrfs_uapi::send_receive::SendFlags;
+use libc::{AT_FDCWD, O_DIRECTORY, O_NOATIME, O_RDONLY, openat};
+
+use crate::util::*;
 
 ///////////////////////////////////////////////////////////////////////////////
 
-#[derive(Debug)]
-pub struct Btrfs<'a> {
-    path: &'a Path,
-}
+#[derive(Debug, Default)]
+pub struct Btrfs {}
 
-impl<'a> Btrfs<'a> {
-    pub fn new(path: &'a Path) -> Self {
-        Self { path }
-    }
-}
+///////////////////////////////////////////////////////////////////////////////
 
-impl Default for Btrfs<'static> {
-    fn default() -> Self {
-        Self {
-            path: Path::new("btrfs"),
+impl Btrfs {
+    pub fn subvolume<'a>(&'a self, path: &'a Path) -> Subvolume<'a> {
+        Subvolume {
+            _marker: PhantomData,
+            path,
         }
     }
 }
 
-///////////////////////////////////////////////////////////////////////////////
+#[derive(Debug)]
+pub struct Subvolume<'a> {
+    _marker: PhantomData<&'a ()>,
+    pub path: &'a Path,
+}
 
-impl Btrfs<'_> {
-    pub fn snapshot<'a>(&'a self, subvolume: &'a Path, path: &'a Path) -> Snapshot<'a> {
+impl Subvolume<'_> {
+    pub fn create(&self) -> Create<'_> {
+        Create { subvolume: self }
+    }
+}
+
+#[derive(Debug)]
+pub struct Create<'a> {
+    subvolume: &'a Subvolume<'a>,
+}
+
+impl Create<'_> {
+    pub fn finish(self) -> io::Result<()> {
+        let leaf = self
+            .subvolume
+            .path
+            .file_name()
+            .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidInput))
+            .and_then(into_c_string)?;
+
+        let fs = open_parent(self.subvolume.path, O_RDONLY | O_DIRECTORY)?;
+
+        btrfs_uapi::subvolume::subvolume_create(fs.as_fd(), &leaf, &[])?;
+        Ok(())
+    }
+}
+
+impl Subvolume<'_> {
+    pub fn snapshot<'a>(&'a self, path: &'a Path) -> Snapshot<'a> {
         Snapshot {
-            btrfs: self,
-            subvolume,
+            subvolume: self,
             path,
             read_only: false,
         }
@@ -40,8 +71,7 @@ impl Btrfs<'_> {
 
 #[derive(Debug)]
 pub struct Snapshot<'a> {
-    btrfs: &'a Btrfs<'a>,
-    pub subvolume: &'a Path,
+    subvolume: &'a Subvolume<'a>,
     pub path: &'a Path,
     pub read_only: bool,
 }
@@ -53,33 +83,31 @@ impl Snapshot<'_> {
     }
 
     pub fn finish(self) -> io::Result<()> {
-        let mut command = Command::new(self.btrfs.path);
-        command.args(["-q", "subvolume", "snapshot"]);
+        let name = self
+            .path
+            .file_name()
+            .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidInput))
+            .and_then(into_c_string)?;
 
-        if self.read_only {
-            command.arg("-r");
-        }
+        let src = open(self.subvolume.path, O_RDONLY)?;
+        let fs = open_parent(self.path, O_RDONLY | O_DIRECTORY)?;
 
-        command.arg("--").arg(self.subvolume).arg(self.path);
-
-        command
-            .stdin(Stdio::null())
-            .stdout(Stdio::inherit())
-            .stderr(Stdio::inherit())
-            .status()?
-            .ok()?;
+        btrfs_uapi::subvolume::snapshot_create(
+            fs.as_fd(),
+            src.as_fd(),
+            &name,
+            self.read_only,
+            &[],
+        )?;
 
         Ok(())
     }
 }
 
-///////////////////////////////////////////////////////////////////////////////
-
-impl Btrfs<'_> {
-    pub fn send<'a>(&'a self, subvolume: &'a Path) -> Send<'a> {
+impl Subvolume<'_> {
+    pub fn send(&self) -> Send<'_> {
         Send {
-            btrfs: self,
-            subvolume,
+            subvolume: self,
             parent: None,
         }
     }
@@ -87,8 +115,7 @@ impl Btrfs<'_> {
 
 #[derive(Debug)]
 pub struct Send<'a> {
-    btrfs: &'a Btrfs<'a>,
-    pub subvolume: &'a Path,
+    subvolume: &'a Subvolume<'a>,
     pub parent: Option<&'a Path>,
 }
 
@@ -102,34 +129,42 @@ impl<'a> Send<'a> {
     }
 
     pub fn open(self) -> io::Result<Stream> {
-        let mut command = Command::new(self.btrfs.path);
-        command.args(["-q", "send", "--compressed-data"]);
+        let (rx, tx) = io::pipe()?;
+        let subvol = open(self.subvolume.path, O_RDONLY | O_NOATIME)?;
 
-        if let Some(parent) = self.parent {
-            command.arg("-p").arg(parent);
-        }
+        let parent = self
+            .parent
+            .map(|x| open(x, O_RDONLY | O_NOATIME))
+            .transpose()?;
 
-        command.arg("--").arg(self.subvolume);
+        let parent_info = parent
+            .as_ref()
+            .map(|parent| btrfs_uapi::subvolume::subvolume_info(parent.as_fd()))
+            .transpose()?;
 
-        let mut child = command
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::inherit())
-            .spawn()?;
+        let parent_id = parent_info.as_ref().map(|x| x.id);
 
-        let stream = child.stdout.take().expect("A");
+        let tx = thread::spawn(move || {
+            btrfs_uapi::send_receive::send(
+                subvol.as_fd(),
+                tx.as_raw_fd(),
+                parent_id.unwrap_or(0),
+                &mut [],
+                SendFlags::VERSION | SendFlags::COMPRESSED,
+                0,
+            )?;
 
-        Ok(Stream {
-            child: Some(child),
-            stream,
-        })
+            Ok(())
+        });
+
+        Ok(Stream { rx, tx: Some(tx) })
     }
 }
 
 #[derive(Debug)]
 pub struct Stream {
-    child: Option<Child>,
-    stream: ChildStdout,
+    rx: PipeReader,
+    tx: Option<JoinHandle<io::Result<()>>>,
 }
 
 impl Read for Stream {
@@ -138,16 +173,46 @@ impl Read for Stream {
             return Ok(0);
         }
 
-        let n = self.stream.read(buf)?;
-        if n > 0 {
-            return Ok(n);
+        if self.tx.is_none() {
+            return Ok(0);
         }
 
-        if let Some(child) = self.child.as_mut() {
-            child.wait()?.ok()?;
-            self.child = None;
-        }
+        match self.rx.read(buf) {
+            Ok(0) => {
+                self.tx
+                    .take()
+                    .expect("checked above")
+                    .join()
+                    .expect("tx thread panicked")?;
 
-        Ok(0)
+                Ok(0)
+            }
+
+            Ok(n) => Ok(n),
+            Err(e) => Err(e),
+        }
     }
+}
+
+///////////////////////////////////////////////////////////////////////////////
+
+fn into_c_string(x: &OsStr) -> io::Result<CString> {
+    CString::new(x.as_encoded_bytes()).map_err(io::Error::other)
+}
+
+fn owned_fd(fd: RawFd) -> OwnedFd {
+    unsafe { OwnedFd::from_raw_fd(fd) }
+}
+
+fn open(path: &Path, flags: i32) -> io::Result<OwnedFd> {
+    let path = into_c_string(path.as_os_str())?;
+    cvt(unsafe { openat(AT_FDCWD, path.as_ptr(), flags) }).map(owned_fd)
+}
+
+fn open_parent(path: &Path, flags: i32) -> io::Result<OwnedFd> {
+    let parent = path
+        .parent()
+        .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidInput))?;
+
+    open(parent, flags)
 }
