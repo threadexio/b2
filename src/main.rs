@@ -5,10 +5,6 @@ use std::process::ExitCode;
 
 ///////////////////////////////////////////////////////////////////////////////
 
-mod private {
-    pub trait Sealed {}
-}
-
 #[macro_use]
 mod util;
 

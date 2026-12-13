@@ -1,5 +1,4 @@
 use std::io::{self, Read};
-use std::marker::PhantomData;
 use std::path::Path;
 use std::process::{Child, ChildStdout, Command, Stdio};
 
@@ -18,15 +17,15 @@ impl<'a> Btrfs<'a> {
     }
 }
 
-///////////////////////////////////////////////////////////////////////////////
-
-#[derive(Debug)]
-pub struct Snapshot<'a> {
-    btrfs: &'a Btrfs<'a>,
-    pub subvolume: &'a Path,
-    pub path: &'a Path,
-    pub read_only: bool,
+impl Default for Btrfs<'static> {
+    fn default() -> Self {
+        Self {
+            path: Path::new("btrfs"),
+        }
+    }
 }
+
+///////////////////////////////////////////////////////////////////////////////
 
 impl Btrfs<'_> {
     pub fn snapshot<'a>(&'a self, subvolume: &'a Path, path: &'a Path) -> Snapshot<'a> {
@@ -37,6 +36,14 @@ impl Btrfs<'_> {
             read_only: false,
         }
     }
+}
+
+#[derive(Debug)]
+pub struct Snapshot<'a> {
+    btrfs: &'a Btrfs<'a>,
+    pub subvolume: &'a Path,
+    pub path: &'a Path,
+    pub read_only: bool,
 }
 
 impl Snapshot<'_> {
@@ -68,13 +75,6 @@ impl Snapshot<'_> {
 
 ///////////////////////////////////////////////////////////////////////////////
 
-#[derive(Debug)]
-pub struct Send<'a> {
-    btrfs: &'a Btrfs<'a>,
-    pub subvolume: &'a Path,
-    pub parent: Option<&'a Path>,
-}
-
 impl Btrfs<'_> {
     pub fn send<'a>(&'a self, subvolume: &'a Path) -> Send<'a> {
         Send {
@@ -85,6 +85,13 @@ impl Btrfs<'_> {
     }
 }
 
+#[derive(Debug)]
+pub struct Send<'a> {
+    btrfs: &'a Btrfs<'a>,
+    pub subvolume: &'a Path,
+    pub parent: Option<&'a Path>,
+}
+
 impl<'a> Send<'a> {
     pub fn parent<P>(mut self, parent: P) -> Self
     where
@@ -93,17 +100,8 @@ impl<'a> Send<'a> {
         self.parent = parent.into();
         self
     }
-}
 
-#[derive(Debug)]
-pub struct Stream<'a> {
-    _marker: PhantomData<&'a ()>,
-    child: Option<Child>,
-    stream: ChildStdout,
-}
-
-impl<'a> Send<'a> {
-    pub fn open(self) -> io::Result<Stream<'a>> {
+    pub fn open(self) -> io::Result<Stream> {
         let mut command = Command::new(self.btrfs.path);
         command.args(["-q", "send", "--compressed-data"]);
 
@@ -122,14 +120,19 @@ impl<'a> Send<'a> {
         let stream = child.stdout.take().expect("A");
 
         Ok(Stream {
-            _marker: PhantomData,
             child: Some(child),
             stream,
         })
     }
 }
 
-impl Read for Stream<'_> {
+#[derive(Debug)]
+pub struct Stream {
+    child: Option<Child>,
+    stream: ChildStdout,
+}
+
+impl Read for Stream {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         if buf.is_empty() {
             return Ok(0);

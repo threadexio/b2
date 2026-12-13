@@ -1,6 +1,7 @@
 use std::cmp::min;
 use std::collections::HashMap;
 use std::iter::FusedIterator;
+use std::mem::DropGuard;
 use std::ops::Deref;
 use std::path::{Path, PathBuf};
 use std::{fs, io};
@@ -12,6 +13,7 @@ use rusqlite::fallible_streaming_iterator::FallibleStreamingIterator;
 use rusqlite::{Connection, OptionalExtension, Rows, Statement};
 use serde::Deserialize;
 
+use crate::btrfs::Btrfs;
 use crate::util::*;
 
 mod migrations;
@@ -147,23 +149,21 @@ impl Deref for OpenVolume<'_> {
 ///////////////////////////////////////////////////////////////////////////////
 
 impl OpenVolume<'_> {
-    pub fn snapshot(
-        &self,
-        mut level: snapshot::Level,
-    ) -> Result<snapshot::Builder<'_, snapshot::builder::New>> {
-        let last_level: Option<snapshot::Level> = self
+    pub fn snapshot(&self, mut level: snapshot::Level) -> Result<Snapshot<'_>> {
+        use snapshot::*;
+
+        let last_level: Option<Level> = self
             .db
             .query_one(
                 "SELECT level FROM snapshots WHERE state = ?1 ORDER BY ts DESC LIMIT 1",
-                [snapshot::State::Secured],
+                [State::Secured],
                 |row| row.get(0),
             )
-            .optional()
-            .context("cannot find last snapshot level")?;
+            .optional()?;
 
         let new_level = match last_level {
             Some(last_level) => min(last_level.succ(), level),
-            None => snapshot::Level::root(),
+            None => Level::root(),
         };
 
         if new_level != level {
@@ -171,26 +171,41 @@ impl OpenVolume<'_> {
             level = new_level;
         }
 
-        self.db
-            .execute(
-                "INSERT INTO snapshots (level, state) VALUES (?1, ?2)",
-                (level, snapshot::State::New),
-            )
-            .context("cannot insert new snapshot entry")?;
+        self.db.execute(
+            "INSERT INTO snapshots (level, state) VALUES (?1, ?2)",
+            (level, State::New),
+        )?;
 
         let id = self.db.last_insert_rowid();
 
-        let (ts, state): (String, snapshot::State) = self
-            .db
-            .query_one("SELECT ts FROM snapshots WHERE id = ?1", [id], |row| {
-                Ok((row.get_unwrap(0), row.get_unwrap(1)))
-            })
-            .context("cannot fetch snapshot info")?;
+        let fail_guard = DropGuard::new((), |()| {
+            let _ = self.db.execute(
+                "UPDATE snapshots SET state = ?2 WHERE id = ?1",
+                (id, State::Failed),
+            );
+        });
 
-        Ok(snapshot::Builder::new(Snapshot::from_row(
-            (id, level, ts, state),
-            self,
-        )))
+        let (ts,): (String,) =
+            self.db
+                .query_one("SELECT ts FROM snapshots WHERE id = ?1", [id], |row| {
+                    Ok((row.get_unwrap(0),))
+                })?;
+
+        let mut snapshot = Snapshot::from_row((id, level, ts, State::New), self);
+
+        Btrfs::default()
+            .snapshot(self.path(), snapshot.path())
+            .read_only(true)
+            .finish()?;
+
+        self.db.execute(
+            "UPDATE snapshots SET state = ?2 WHERE id = ?1",
+            (id, State::Taken),
+        )?;
+
+        snapshot.meta.state = State::Taken;
+        DropGuard::dismiss(fail_guard);
+        Ok(snapshot)
     }
 }
 

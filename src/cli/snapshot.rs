@@ -1,16 +1,12 @@
-use std::collections::HashMap;
-use std::path::Path;
 use std::process::ExitCode;
 use std::{io, thread};
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
 use magic_args::Mut;
 
-use crate::btrfs::Btrfs;
 use crate::config::Config;
-use crate::remote::Remote;
 use crate::util::*;
-use crate::volume::snapshot::{self, Level};
+use crate::volume::snapshot::Level;
 
 ///////////////////////////////////////////////////////////////////////////////
 
@@ -41,75 +37,53 @@ pub fn run(args: &Args, config: Mut<Config>) -> Result<ExitCode> {
         .get(&args.volume)
         .with_context(|| format!("volume '{}' is not defined", args.volume))?;
 
-    let remotes: HashMap<_, _> = volume
+    let remotes: Vec<_> = volume
         .remotes()
         .iter()
         .map(|name| {
-            let remote = config
+            config
                 .remotes
                 .get(name)
-                .with_context(|| format!("remote '{name}' is not defined"))?;
-
-            Ok((name, remote))
+                .with_context(|| format!("remote '{name}' is not defined"))
         })
         .collect::<Result<_>>()?;
-
-    let btrfs = Btrfs::new(Path::new("btrfs"));
 
     let level = Level::from_raw(args.level);
 
     let volume = volume.open().context("cannot open volume")?;
+    let mut snapshot = volume.snapshot(level).context("cannot snapshot volume")?;
 
-    let snapshot = volume.snapshot(level).context("cannot snapshot volume")?;
-
-    trace!("snapshotting with btrfs...");
-    btrfs
-        .snapshot(snapshot.volume().path(), snapshot.path())
-        .read_only(true)
-        .finish()
-        .context("cannot snapshot with btrfs")?;
-
-    trace!("mark snapshot taken");
-    let snapshot = snapshot.taken().context("cannot update snapshot")?;
-
-    let parent = snapshot
-        .parent()
-        .context("cannot search for parent snapshot")?
-        .as_deref()
-        .cloned();
-
-    let _snapshot = thread::scope(|scope| {
+    let mut secured = false;
+    thread::scope(|scope| {
         let mut js = ScopedJoinSet::new();
 
-        for (name, remote) in remotes {
+        for remote in remotes {
             js.spawn(scope, {
-                let btrfs = &btrfs;
-                let snapshot = snapshot.clone();
-                let parent = parent.as_ref();
+                let mut remote_stream = remote
+                    .upload(&snapshot)
+                    .context("cannot open remote stream")?;
+
+                let mut snapshot_stream = snapshot
+                    .stream()
+                    .incremental(true)
+                    .finish()
+                    .context("cannot stream snapshot")?;
 
                 move || {
-                    error_span!("remote", name).in_scope(|| {
-                        trace!("start upload");
-                        let result = upload_snapshot(btrfs, &snapshot, parent, remote);
-                        trace!("end upload");
-                        (name, result)
+                    error_span!("remote", name = remote.name()).in_scope(|| {
+                        (
+                            remote,
+                            io::copy(&mut snapshot_stream, &mut remote_stream).map(drop),
+                        )
                     })
                 }
             });
         }
 
-        let mut snapshot = Or::Left(snapshot);
-
-        for (name, result) in js.join() {
-            match result.with_context(|| format!("remote '{name}'")) {
+        for (remote, result) in js.join() {
+            match result.with_context(|| format!("remote '{}'", remote.name())) {
                 Ok(()) => {
-                    if let Or::Left(x) = snapshot {
-                        trace!("mark snapshot secured");
-                        snapshot = x
-                            .secured()
-                            .map(Or::Right)
-                            .context("cannot update snapshot")?;
-                    }
+                    secured = true;
                 }
 
                 Err(e) => {
@@ -118,30 +92,12 @@ pub fn run(args: &Args, config: Mut<Config>) -> Result<ExitCode> {
             }
         }
 
-        let Or::Right(snapshot) = snapshot else {
-            bail!("cannot upload snapshot to any remote");
-        };
-
-        Result::<_>::Ok(snapshot)
+        Result::<_>::Ok(())
     })?;
 
+    if secured {
+        snapshot.secured().context("cannot secure snapshot")?;
+    }
+
     Ok(ExitCode::SUCCESS)
-}
-
-fn upload_snapshot(
-    btrfs: &Btrfs,
-    snapshot: &snapshot::Metadata,
-    parent: Option<&snapshot::Metadata>,
-    remote: &Remote,
-) -> Result<()> {
-    let mut snapshot_stream = btrfs
-        .send(snapshot.path())
-        .parent(parent.map(|x| x.path()))
-        .open()
-        .context("snapshot stream")?;
-
-    let mut remote_stream = remote.upload(snapshot).context("remote stream")?;
-
-    io::copy(&mut snapshot_stream, &mut remote_stream)?;
-    Ok(())
 }

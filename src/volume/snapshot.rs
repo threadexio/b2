@@ -1,12 +1,14 @@
-use std::mem::ManuallyDrop;
+use std::fmt;
+use std::io::{self, Read};
+use std::marker::PhantomData;
 use std::ops::Deref;
 use std::path::{Path, PathBuf};
-use std::{fmt, ptr};
 
 use anyhow::{Context, Result};
 use rusqlite::OptionalExtension;
 use serde::Deserialize;
 
+use crate::btrfs::{self, Btrfs};
 use crate::util::*;
 
 use super::OpenVolume;
@@ -117,12 +119,12 @@ impl rusqlite::types::ToSql for State {
 
 #[derive(Debug, Clone)]
 pub struct Metadata {
-    id: i64,
-    level: Level,
-    ts: String,
-    state: State,
-    name: String,
-    path: PathBuf,
+    pub(super) id: i64,
+    pub(super) level: Level,
+    pub(super) ts: String,
+    pub(super) state: State,
+    pub(super) name: String,
+    pub(super) path: PathBuf,
 }
 
 pub(super) type MetadataRow = (i64, Level, String, State);
@@ -169,8 +171,8 @@ impl Metadata {
 
 #[derive(Debug)]
 pub struct Snapshot<'a> {
-    volume: &'a OpenVolume<'a>,
-    meta: Metadata,
+    pub(super) volume: &'a OpenVolume<'a>,
+    pub(super) meta: Metadata,
 }
 
 impl<'a> Deref for Snapshot<'a> {
@@ -226,120 +228,59 @@ impl<'a> Snapshot<'a> {
             meta: Metadata::from_row(x, self.volume),
         }))
     }
-}
 
-///////////////////////////////////////////////////////////////////////////////
-
-#[derive(Debug)]
-pub struct Builder<'a, S>
-where
-    S: builder::State,
-{
-    inner: Snapshot<'a>,
-    state: S,
-}
-
-impl<S> Drop for Builder<'_, S>
-where
-    S: builder::State,
-{
-    fn drop(&mut self) {
-        S::__drop(self)
-    }
-}
-
-impl<'a, S> Deref for Builder<'a, S>
-where
-    S: builder::State,
-{
-    type Target = Snapshot<'a>;
-
-    #[inline]
-    fn deref(&self) -> &Self::Target {
-        &self.inner
-    }
-}
-
-impl<'a, S> Builder<'a, S>
-where
-    S: builder::State,
-{
-    fn set_state(&mut self, state: State) -> Result<()> {
-        self.inner.volume.db.execute(
+    pub fn secured(&mut self) -> Result<()> {
+        self.volume.db.execute(
             "UPDATE snapshots SET state = ?2 WHERE id = ?1",
-            (self.id, state),
+            (self.id, State::Secured),
         )?;
 
+        self.meta.state = State::Secured;
         Ok(())
     }
 
-    fn transition<T, F>(self, f: F) -> Builder<'a, T>
-    where
-        T: builder::State,
-        F: FnOnce(S) -> T,
-    {
-        let me = ManuallyDrop::new(self);
-
-        Builder {
-            inner: unsafe { ptr::read(&me.inner) },
-            state: f(unsafe { ptr::read(&me.state) }),
+    pub fn stream(&self) -> StreamBuilder<'_> {
+        StreamBuilder {
+            snapshot: self,
+            incremental: true,
         }
     }
 }
 
-pub mod builder {
-    use super::*;
+#[derive(Debug)]
+pub struct StreamBuilder<'a> {
+    snapshot: &'a Snapshot<'a>,
+    pub incremental: bool,
+}
 
-    #[derive(Debug)]
-    pub struct New {}
-
-    impl State for New {
-        fn __drop(me: &mut Builder<'_, Self>) {
-            let _ = me.set_state(super::State::Failed);
-        }
+impl<'a> StreamBuilder<'a> {
+    pub fn incremental(mut self, yes: bool) -> Self {
+        self.incremental = yes;
+        self
     }
 
-    #[derive(Debug)]
-    pub struct Taken {}
+    pub fn finish(self) -> io::Result<Stream<'a>> {
+        let parent = self
+            .incremental
+            .then(|| self.snapshot.parent())
+            .transpose()
+            .map_err(io::Error::other)?
+            .flatten();
 
-    impl State for Taken {
-        fn __drop(me: &mut Builder<'_, Self>) {
-            let _ = me.set_state(super::State::Failed);
-        }
-    }
+        let inner = Btrfs::default()
+            .send(self.snapshot.path())
+            .parent(parent.as_ref().map(|x| x.path()))
+            .open()?;
 
-    #[derive(Debug)]
-    pub struct Secured {}
-
-    impl State for Secured {
-        fn __drop(_: &mut Builder<'_, Self>) {}
-    }
-
-    pub trait State: Sized {
-        #[doc(hidden)]
-        fn __drop(me: &mut Builder<'_, Self>);
+        Ok(Stream(inner, PhantomData))
     }
 }
 
-impl<'a> Builder<'a, builder::New> {
-    pub(super) fn new(inner: Snapshot<'a>) -> Self {
-        Self {
-            inner,
-            state: builder::New {},
-        }
-    }
+#[derive(Debug)]
+pub struct Stream<'a>(btrfs::Stream, PhantomData<&'a ()>);
 
-    pub fn taken(mut self) -> Result<Builder<'a, builder::Taken>> {
-        self.set_state(State::Taken)?;
-        Ok(self.transition(|_| builder::Taken {}))
+impl Read for Stream<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        self.0.read(buf)
     }
 }
-
-impl<'a> Builder<'a, builder::Taken> {
-    pub fn secured(mut self) -> Result<Builder<'a, builder::Secured>> {
-        self.set_state(State::Secured)?;
-        Ok(self.transition(|_| builder::Secured {}))
-    }
-}
-
-///////////////////////////////////////////////////////////////////////////////
