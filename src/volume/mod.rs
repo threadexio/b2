@@ -174,9 +174,22 @@ impl OpenVolume<'_> {
             level = new_level;
         }
 
+        let parent: Option<i64> = if level > Level::root() {
+            self
+            .db
+            .query_one(
+                "SELECT id FROM snapshots WHERE state = ?1 AND level = ?2 ORDER BY ts DESC LIMIT 1",
+                (State::Secured, level.pred()),
+                |row| row.get(0),
+            )
+            .optional()?
+        } else {
+            None
+        };
+
         self.db.execute(
-            "INSERT INTO snapshots (level, state) VALUES (?1, ?2)",
-            (level, State::New),
+            "INSERT INTO snapshots (level, state, parent) VALUES (?1, ?2, ?3)",
+            (level, State::New, parent),
         )?;
 
         let id = self.db.last_insert_rowid();
@@ -194,7 +207,7 @@ impl OpenVolume<'_> {
                     Ok((row.get_unwrap(0),))
                 })?;
 
-        let mut snapshot = Snapshot::from_row((id, level, ts, State::New), self);
+        let mut snapshot = Snapshot::from_row((id, level, ts, State::New, parent), self);
 
         Btrfs::default()
             .subvolume(self.path())
@@ -266,8 +279,9 @@ impl<'a> Iterator for Snapshots<'a> {
         let level = row.get_unwrap(1);
         let ts = row.get_unwrap(2);
         let state = row.get_unwrap(3);
+        let parent = row.get_unwrap(4);
 
-        let snapshot = Snapshot::from_row((id, level, ts, state), self.volume);
+        let snapshot = Snapshot::from_row((id, level, ts, state, parent), self.volume);
         Some(Ok(snapshot))
     }
 

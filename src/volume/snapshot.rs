@@ -4,7 +4,7 @@ use std::marker::PhantomData;
 use std::ops::Deref;
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use rusqlite::OptionalExtension;
 use serde::Deserialize;
 
@@ -123,14 +123,18 @@ pub struct Metadata {
     pub(super) level: Level,
     pub(super) ts: String,
     pub(super) state: State,
+    pub(super) parent: Option<i64>,
     pub(super) name: String,
     pub(super) path: PathBuf,
 }
 
-pub(super) type MetadataRow = (i64, Level, String, State);
+pub(super) type MetadataRow = (i64, Level, String, State, Option<i64>);
 
 impl Metadata {
-    pub(super) fn from_row((id, level, ts, state): MetadataRow, volume: &super::Volume) -> Self {
+    pub(super) fn from_row(
+        (id, level, ts, state, parent): MetadataRow,
+        volume: &super::Volume,
+    ) -> Self {
         let name = format!("{}.{}.l{}", volume.name(), ts, level.as_raw());
 
         let path = path_joins([
@@ -145,6 +149,7 @@ impl Metadata {
             level,
             ts,
             state,
+            parent,
             name,
             path,
         }
@@ -197,20 +202,20 @@ impl<'a> Snapshot<'a> {
     }
 
     pub fn parent(&self) -> Result<Option<Snapshot<'_>>> {
+        let Some(id) = self.parent else {
+            return Ok(None);
+        };
+
         let row = self
             .volume
             .db
             .query_one(
                 "
-                SELECT id, level, ts, state
+                SELECT level, ts, state, parent
                 FROM snapshots
-                WHERE level < ?1
-                  AND ts < ?2
-                  AND state = ?3
-                ORDER BY ts DESC
-                LIMIT 1
+                WHERE id = ?1
                 ",
-                (self.level, &self.ts, State::Secured),
+                (id,),
                 |row| {
                     Ok((
                         row.get_unwrap(0),
@@ -220,12 +225,11 @@ impl<'a> Snapshot<'a> {
                     ))
                 },
             )
-            .optional()
-            .context("volume database")?;
+            .optional()?;
 
-        Ok(row.map(|x| Self {
+        Ok(row.map(|(level, ts, state, parent)| Self {
             volume: self.volume,
-            meta: Metadata::from_row(x, self.volume),
+            meta: Metadata::from_row((id, level, ts, state, parent), self.volume),
         }))
     }
 
