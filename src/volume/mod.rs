@@ -118,7 +118,7 @@ impl Volume {
         let snapshots_dir = base_dir.join("snapshots");
         io_ok_if(io::ErrorKind::AlreadyExists, fs::create_dir(&snapshots_dir))?;
 
-        let db = rusqlite::Connection::open_with_flags(
+        let db = Connection::open_with_flags(
             base_dir.join("volume.db"),
             rusqlite::OpenFlags::SQLITE_OPEN_CREATE
                 | rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE
@@ -216,7 +216,7 @@ impl OpenVolume<'_> {
 ///////////////////////////////////////////////////////////////////////////////
 
 impl OpenVolume<'_> {
-    pub fn list<'a>(&'a self) -> List<'a> {
+    pub fn list(&self) -> List<'_> {
         List {
             volume: self,
             stmt: None,
@@ -231,7 +231,7 @@ pub struct List<'a> {
 }
 
 impl List<'_> {
-    pub fn finish<'a>(&'a mut self) -> Result<Snapshots<'a>> {
+    pub fn finish(&mut self) -> Result<Snapshots<'_>> {
         let stmt = self.stmt.insert(
             self.volume
                 .db

@@ -18,14 +18,12 @@ impl Any {
     pub fn as_file(&self) -> Option<&file::Remote> {
         match self {
             Self::File(x) => Some(x),
-            _ => None,
         }
     }
 
     pub fn as_file_mut(&mut self) -> Option<&mut file::Remote> {
         match self {
             Self::File(x) => Some(x),
-            _ => None,
         }
     }
 }

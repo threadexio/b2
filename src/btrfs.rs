@@ -200,10 +200,12 @@ fn into_c_string(x: &OsStr) -> io::Result<CString> {
     CString::new(x.as_encoded_bytes()).map_err(io::Error::other)
 }
 
+#[expect(unsafe_code)]
 fn owned_fd(fd: RawFd) -> OwnedFd {
     unsafe { OwnedFd::from_raw_fd(fd) }
 }
 
+#[expect(unsafe_code)]
 fn open(path: &Path, flags: i32) -> io::Result<OwnedFd> {
     let path = into_c_string(path.as_os_str())?;
     cvt(unsafe { openat(AT_FDCWD, path.as_ptr(), flags) }).map(owned_fd)

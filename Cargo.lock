@@ -401,7 +401,6 @@ dependencies = [
  "magic-args",
  "module",
  "module-util",
- "nix",
  "nu-ansi-term",
  "rusqlite",
  "serde",

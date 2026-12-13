@@ -175,7 +175,7 @@ pub struct Snapshot<'a> {
     pub(super) meta: Metadata,
 }
 
-impl<'a> Deref for Snapshot<'a> {
+impl Deref for Snapshot<'_> {
     type Target = Metadata;
 
     #[inline]

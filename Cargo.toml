@@ -11,12 +11,55 @@ libc = "0.2.191"
 magic-args = "0.1.4"
 module = { version = "0.4.0", features = ["derive", "serde"] }
 module-util = { version = "0.4.0", features = ["serde", "toml"] }
-nix = "0.31.4"
 nu-ansi-term = "0.50.3"
 rusqlite = "0.43.0"
 serde = { version = "1.0.229", features = ["derive"] }
 tracing = "0.1.44"
 tracing-subscriber = "0.3.23"
 
+[lints.rust]
+rust_2018_idioms = { level = "warn", priority = -1 }
+arithmetic_overflow = "warn"
+dead_code = "allow"
+missing_debug_implementations = "warn"
+missing_docs = "allow"
+unexpected_cfgs = "allow"
+unreachable_pub = "allow"
+unsafe_code = "deny"
+unsafe_op_in_unsafe_fn = "warn"
+unused_extern_crates = "allow"
+unused_import_braces = "warn"
+unused_qualifications = "warn"
+
 [lints.clippy]
+all = { level = "warn", priority = -1 }
+correctness = { level = "warn", priority = -1 }
+suspicious = { level = "warn", priority = -1 }
+complexity = { level = "warn", priority = -1 }
+perf = { level = "warn", priority = -1 }
+style = { level = "warn", priority = -1 }
+cast_lossless = "warn"
+cast_possible_wrap = "warn"
+clone_on_ref_ptr = "warn"
+dbg_macro = "warn"
+elidable_lifetime_names = "warn"
+expect_used = "allow"
+iter_without_into_iter = "warn"
+missing_assert_message = "warn"
+missing_errors_doc = "allow"
+missing_panics_doc = "warn"
+missing_safety_doc = "warn"
+module_name_repetitions = "allow"
 multiple_crate_versions = "warn"
+must_use_candidate = "warn"
+new_without_default = "allow"
+panic = "warn"
+rc_buffer = "warn"
+redundant_closure_for_method_calls = "warn"
+self_named_module_files = "warn"
+str_to_string = "warn"
+todo = "warn"
+unimplemented = "warn"
+unwrap_used = "warn"
+useless_conversion = "warn"
+wrong_self_convention = "warn"

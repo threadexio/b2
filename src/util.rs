@@ -4,11 +4,17 @@ use std::fmt::{self, Write};
 use std::io;
 use std::iter::FusedIterator;
 use std::path::{Path, PathBuf};
-use std::process::ExitStatus;
 use std::sync::mpsc;
 use std::thread::{self, ScopedJoinHandle, ThreadId};
 
 use anyhow::{Result, bail};
+
+///////////////////////////////////////////////////////////////////////////////
+
+macro_rules! try2 {
+    (move $e:expr) => {{ (move || $e)() }};
+    ($e:expr) => {{ (|| $e)() }};
+}
 
 ///////////////////////////////////////////////////////////////////////////////
 
@@ -61,7 +67,7 @@ impl<'scope, T> ScopedJoinSet<'scope, T> {
             .remove(&id)
             .expect("thread was joined previously");
 
-        Some(handle.join().unwrap())
+        Some(handle.join().expect("a thread panicked"))
     }
 
     pub fn join(&mut self) -> Join<'_, 'scope, T> {
@@ -72,7 +78,7 @@ impl<'scope, T> ScopedJoinSet<'scope, T> {
 #[derive(Debug)]
 pub struct Join<'a, 'scope, T>(&'a mut ScopedJoinSet<'scope, T>);
 
-impl<'scope, T> Iterator for Join<'_, 'scope, T> {
+impl<T> Iterator for Join<'_, '_, T> {
     type Item = T;
 
     fn next(&mut self) -> Option<Self::Item> {
@@ -85,42 +91,13 @@ impl<'scope, T> Iterator for Join<'_, 'scope, T> {
     }
 }
 
-impl<'scope, T> ExactSizeIterator for Join<'_, 'scope, T> {
+impl<T> ExactSizeIterator for Join<'_, '_, T> {
     fn len(&self) -> usize {
         self.0.len()
     }
 }
 
-impl<'scope, T> FusedIterator for Join<'_, 'scope, T> {}
-
-///////////////////////////////////////////////////////////////////////////////
-
-pub trait ExitStatusExt {
-    fn ok(self) -> io::Result<ExitStatus>;
-}
-
-impl ExitStatusExt for ExitStatus {
-    fn ok(self) -> io::Result<ExitStatus> {
-        if !self.success() {
-            return Err(io::Error::other(ExitStatusOkError(
-                self.code().unwrap_or(-1),
-            )));
-        }
-
-        Ok(self)
-    }
-}
-
-#[derive(Debug)]
-pub struct ExitStatusOkError(i32);
-
-impl fmt::Display for ExitStatusOkError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "exited with code: {}", self.0)
-    }
-}
-
-impl std::error::Error for ExitStatusOkError {}
+impl<T> FusedIterator for Join<'_, '_, T> {}
 
 ///////////////////////////////////////////////////////////////////////////////
 
@@ -163,6 +140,14 @@ impl fmt::Display for escape_path<'_> {
 }
 
 ///////////////////////////////////////////////////////////////////////////////
+
+pub fn cvt(r: i32) -> io::Result<i32> {
+    if r < 0 {
+        Err(io::Error::last_os_error())
+    } else {
+        Ok(r)
+    }
+}
 
 pub fn io_ok_if(kind: io::ErrorKind, r: io::Result<()>) -> io::Result<()> {
     match r {
@@ -214,25 +199,4 @@ COMMIT;
     }
 
     Ok(())
-}
-
-macro_rules! try2 {
-    (move $e:expr) => {{ (move || $e)() }};
-    ($e:expr) => {{ (|| $e)() }};
-}
-
-pub fn cvt(r: i32) -> io::Result<i32> {
-    if r < 0 {
-        Err(io::Error::last_os_error())
-    } else {
-        Ok(r)
-    }
-}
-
-pub fn cvt2(r: isize) -> io::Result<isize> {
-    if r < 0 {
-        Err(io::Error::last_os_error())
-    } else {
-        Ok(r)
-    }
 }
