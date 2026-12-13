@@ -13,6 +13,7 @@ use crate::config::Config;
 
 ///////////////////////////////////////////////////////////////////////////////
 
+pub mod gc;
 pub mod snapshot;
 pub mod tree;
 
@@ -81,6 +82,7 @@ pub enum Color {
 
 #[derive(Debug, clap::Subcommand)]
 pub enum Command {
+    Gc(gc::Args),
     Snapshot(snapshot::Args),
     Tree(tree::Args),
 }
@@ -145,6 +147,7 @@ pub fn run() -> ExitCode {
 
         let all = (&args, Mut::from(config));
         match args.command {
+            Command::Gc(ref x) => apply(gc::run, all.extend(x)),
             Command::Snapshot(ref x) => apply(snapshot::run, all.extend(x)),
             Command::Tree(ref x) => apply(tree::run, all.extend(x)),
         }

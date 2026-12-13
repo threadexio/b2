@@ -2,11 +2,12 @@ use std::cmp::min;
 use std::collections::HashMap;
 use std::iter::FusedIterator;
 use std::mem::DropGuard;
-use std::ops::Deref;
+use std::ops::{Deref, Range};
 use std::path::{Path, PathBuf};
 use std::{fs, io};
 
 use anyhow::{Context, Result};
+use jiff::Timestamp;
 use module::Merge;
 use module::types::{Ordered, Overridable};
 use rusqlite::fallible_streaming_iterator::FallibleStreamingIterator;
@@ -291,3 +292,96 @@ impl<'a> Iterator for Snapshots<'a> {
 }
 
 impl FusedIterator for Snapshots<'_> {}
+
+///////////////////////////////////////////////////////////////////////////////
+
+impl OpenVolume<'_> {
+    pub fn delete(&self) -> Delete<'_> {
+        Delete {
+            volume: self,
+            stmt: None,
+            when: Timestamp::MIN..Timestamp::MIN,
+        }
+    }
+}
+
+#[derive(Debug)]
+pub struct Delete<'a> {
+    volume: &'a OpenVolume<'a>,
+    stmt: Option<Statement<'a>>,
+    pub when: Range<Timestamp>,
+}
+
+impl Delete<'_> {
+    pub fn when(mut self, range: Range<Timestamp>) -> Self {
+        self.when = range;
+        self
+    }
+
+    pub fn finish(&mut self) -> Result<Deleted<'_>> {
+        let stmt = self.stmt.insert(self.volume.db.prepare(
+            "
+            WITH RECURSIVE subtree AS (
+                SELECT *
+                FROM snapshots
+                WHERE ?1 <= ts AND ts < ?2
+
+                UNION ALL
+
+                SELECT c.*
+                FROM snapshots c
+                JOIN subtree p
+                  ON c.parent = p.id
+            )
+
+            DELETE FROM snapshots
+            WHERE id IN (SELECT id FROM subtree)
+            RETURNING id, level, ts, state, parent
+            ",
+        )?);
+
+        let rows = stmt.query((self.when.start.to_string(), self.when.end.to_string()))?;
+
+        Ok(Deleted {
+            volume: self.volume,
+            rows,
+        })
+    }
+}
+
+pub struct Deleted<'a> {
+    volume: &'a OpenVolume<'a>,
+    rows: Rows<'a>,
+}
+
+impl Iterator for Deleted<'_> {
+    type Item = Result<snapshot::Metadata>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        let row = match self.rows.next().transpose()? {
+            Ok(x) => x,
+            Err(e) => return Some(Err(e.into())),
+        };
+
+        let id = row.get_unwrap(0);
+        let level = row.get_unwrap(1);
+        let ts = row.get_unwrap(2);
+        let state = row.get_unwrap(3);
+        let parent = row.get_unwrap(4);
+
+        let metadata = snapshot::Metadata::from_row((id, level, ts, state, parent), self.volume);
+
+        let _ = Btrfs::default()
+            .subvolume(metadata.path())
+            .delete()
+            .finish();
+
+        Some(Ok(metadata))
+    }
+}
+
+impl Drop for Deleted<'_> {
+    fn drop(&mut self) {
+        self.by_ref().for_each(drop)
+    }
+}

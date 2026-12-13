@@ -105,6 +105,34 @@ impl Snapshot<'_> {
 }
 
 impl Subvolume<'_> {
+    pub fn delete(&self) -> Delete<'_> {
+        Delete { subvolume: self }
+    }
+}
+
+#[derive(Debug)]
+pub struct Delete<'a> {
+    subvolume: &'a Subvolume<'a>,
+}
+
+impl Delete<'_> {
+    pub fn finish(self) -> io::Result<()> {
+        let name = self
+            .subvolume
+            .path
+            .file_name()
+            .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidInput))
+            .and_then(into_c_string)?;
+
+        let fs = open_parent(self.subvolume.path, O_RDONLY | O_DIRECTORY)?;
+
+        btrfs_uapi::subvolume::subvolume_delete(fs.as_fd(), &name)?;
+
+        Ok(())
+    }
+}
+
+impl Subvolume<'_> {
     pub fn send(&self) -> Send<'_> {
         Send {
             subvolume: self,

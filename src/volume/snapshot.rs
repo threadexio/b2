@@ -5,6 +5,7 @@ use std::ops::Deref;
 use std::path::{Path, PathBuf};
 
 use anyhow::Result;
+use jiff::Timestamp;
 use rusqlite::OptionalExtension;
 use serde::Deserialize;
 
@@ -121,7 +122,7 @@ impl rusqlite::types::ToSql for State {
 pub struct Metadata {
     pub(super) id: i64,
     pub(super) level: Level,
-    pub(super) ts: String,
+    pub(super) ts: Timestamp,
     pub(super) state: State,
     pub(super) parent: Option<i64>,
     pub(super) name: String,
@@ -135,6 +136,8 @@ impl Metadata {
         (id, level, ts, state, parent): MetadataRow,
         volume: &super::Volume,
     ) -> Self {
+        let ts = ts.parse().expect("invalid timestamp");
+
         let name = format!("{}.{}.l{}", volume.name(), ts, level.as_raw());
 
         let path = path_joins([
@@ -157,6 +160,10 @@ impl Metadata {
 
     pub fn level(&self) -> Level {
         self.level
+    }
+
+    pub fn ts(&self) -> Timestamp {
+        self.ts
     }
 
     pub fn state(&self) -> State {
@@ -240,6 +247,32 @@ impl<'a> Snapshot<'a> {
         )?;
 
         self.meta.state = State::Secured;
+        Ok(())
+    }
+
+    pub fn delete(self) -> Result<()> {
+        self.volume.db.execute(
+            "
+            WITH RECURSIVE subtree AS (
+                SELECT *
+                FROM snapshots
+                WHERE id = ?1
+
+                UNION ALL
+
+                SELECT c.*
+                FROM snapshots c
+                JOIN subtree p
+                  ON c.parent = p.id
+            )
+
+            DELETE FROM snapshots
+            WHERE id IN (SELECT id FROM subtree)
+            ",
+            (self.id,),
+        )?;
+
+        let _ = Btrfs::default().subvolume(self.path()).delete().finish();
         Ok(())
     }
 
