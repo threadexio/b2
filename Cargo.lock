@@ -82,6 +82,7 @@ dependencies = [
  "nu-ansi-term",
  "rusqlite",
  "serde",
+ "thiserror",
  "tracing",
  "tracing-subscriber",
 ]

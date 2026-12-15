@@ -1,0 +1,41 @@
+use std::io;
+
+use thiserror::Error;
+
+use super::snapshot;
+
+///////////////////////////////////////////////////////////////////////////////
+
+#[derive(Debug, Error)]
+#[error(transparent)]
+pub struct VolumeError(VolumeErrorRepr);
+
+#[derive(Debug, Error)]
+enum VolumeErrorRepr {
+    #[error("volume database: {0}")]
+    Database(rusqlite::Error),
+
+    #[error("filesystem: {0}")]
+    Filesystem(io::Error),
+}
+
+impl VolumeError {
+    pub(super) fn database(x: rusqlite::Error) -> Self {
+        Self(VolumeErrorRepr::Database(x))
+    }
+
+    pub(super) fn filesystem(x: io::Error) -> Self {
+        Self(VolumeErrorRepr::Filesystem(x))
+    }
+}
+
+///////////////////////////////////////////////////////////////////////////////
+
+#[derive(Debug, Error)]
+pub enum SnapshotError {
+    #[error("snapshot must be promoted")]
+    Promote(snapshot::Level),
+
+    #[error(transparent)]
+    Volume(VolumeError),
+}

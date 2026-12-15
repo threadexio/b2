@@ -6,7 +6,6 @@ use std::ops::{Deref, Range};
 use std::path::{Path, PathBuf};
 use std::{fs, io};
 
-use anyhow::{Context, Result};
 use jiff::Timestamp;
 use module::Merge;
 use module::types::{Ordered, Overridable};
@@ -20,6 +19,9 @@ use crate::util::*;
 mod migrations;
 
 ///////////////////////////////////////////////////////////////////////////////
+
+pub mod error;
+pub use self::error::{SnapshotError, VolumeError};
 
 pub mod snapshot;
 pub use self::snapshot::Snapshot;
@@ -49,6 +51,8 @@ impl TryFrom<(String, Config)> for Volume {
     type Error = anyhow::Error;
 
     fn try_from((name, x): (String, Config)) -> Result<Self, Self::Error> {
+        use anyhow::Context;
+
         let name = escape_path(
             x.name
                 .as_ref()
@@ -59,7 +63,7 @@ impl TryFrom<(String, Config)> for Volume {
         .to_string();
 
         try2!({
-            Result::<_>::Ok(Self {
+            Result::<Self, Self::Error>::Ok(Self {
                 name: name.clone(),
 
                 path: x
@@ -109,15 +113,17 @@ impl Volume {
 ///////////////////////////////////////////////////////////////////////////////
 
 impl Volume {
-    pub fn open(&self) -> Result<OpenVolume<'_>> {
+    pub fn open(&self) -> Result<OpenVolume<'_>, VolumeError> {
         let base_dir = self.path().join(".b2");
         io_ok_if(
             io::ErrorKind::AlreadyExists,
             Btrfs::default().subvolume(&base_dir).create().finish(),
-        )?;
+        )
+        .map_err(VolumeError::filesystem)?;
 
         let snapshots_dir = base_dir.join("snapshots");
-        io_ok_if(io::ErrorKind::AlreadyExists, fs::create_dir(&snapshots_dir))?;
+        io_ok_if(io::ErrorKind::AlreadyExists, fs::create_dir(&snapshots_dir))
+            .map_err(VolumeError::filesystem)?;
 
         let db = Connection::open_with_flags(
             base_dir.join("volume.db"),
@@ -125,9 +131,9 @@ impl Volume {
                 | rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE
                 | rusqlite::OpenFlags::SQLITE_OPEN_NOFOLLOW,
         )
-        .context("cannot open volume database")?;
+        .map_err(VolumeError::database)?;
 
-        db_migrate(&db, migrations::MIGRATIONS).context("cannot upgrade volume database")?;
+        db_migrate(&db, migrations::MIGRATIONS).map_err(VolumeError::database)?;
 
         Ok(OpenVolume { volume: self, db })
     }
@@ -153,7 +159,7 @@ impl Deref for OpenVolume<'_> {
 ///////////////////////////////////////////////////////////////////////////////
 
 impl OpenVolume<'_> {
-    pub fn snapshot(&self, mut level: snapshot::Level) -> Result<Snapshot<'_>> {
+    pub fn snapshot(&mut self, level: snapshot::Level) -> Result<Snapshot<'_>, SnapshotError> {
         use snapshot::*;
 
         let last_level: Option<Level> = self
@@ -163,7 +169,9 @@ impl OpenVolume<'_> {
                 [State::Secured],
                 |row| row.get(0),
             )
-            .optional()?;
+            .optional()
+            .map_err(VolumeError::database)
+            .map_err(SnapshotError::Volume)?;
 
         let new_level = match last_level {
             Some(last_level) => min(last_level.succ(), level),
@@ -171,8 +179,7 @@ impl OpenVolume<'_> {
         };
 
         if new_level != level {
-            warn!("promoting snapshot to level {new_level} as no suitable parent was found");
-            level = new_level;
+            return Err(SnapshotError::Promote(new_level));
         }
 
         let parent: Option<i64> = if level > Level::root() {
@@ -183,15 +190,19 @@ impl OpenVolume<'_> {
                 (State::Secured, level.pred()),
                 |row| row.get(0),
             )
-            .optional()?
+            .optional().map_err(VolumeError::database)
+            .map_err(SnapshotError::Volume)?
         } else {
             None
         };
 
-        self.db.execute(
-            "INSERT INTO snapshots (level, state, parent) VALUES (?1, ?2, ?3)",
-            (level, State::New, parent),
-        )?;
+        self.db
+            .execute(
+                "INSERT INTO snapshots (level, state, parent) VALUES (?1, ?2, ?3)",
+                (level, State::New, parent),
+            )
+            .map_err(VolumeError::database)
+            .map_err(SnapshotError::Volume)?;
 
         let id = self.db.last_insert_rowid();
 
@@ -202,11 +213,13 @@ impl OpenVolume<'_> {
             );
         });
 
-        let (ts,): (String,) =
-            self.db
-                .query_one("SELECT ts FROM snapshots WHERE id = ?1", [id], |row| {
-                    Ok((row.get_unwrap(0),))
-                })?;
+        let (ts,): (String,) = self
+            .db
+            .query_one("SELECT ts FROM snapshots WHERE id = ?1", [id], |row| {
+                Ok((row.get_unwrap(0),))
+            })
+            .map_err(VolumeError::database)
+            .map_err(SnapshotError::Volume)?;
 
         let mut snapshot = Snapshot::from_row((id, level, ts, State::New, parent), self);
 
@@ -214,12 +227,17 @@ impl OpenVolume<'_> {
             .subvolume(self.path())
             .snapshot(snapshot.path())
             .read_only(true)
-            .finish()?;
+            .finish()
+            .map_err(VolumeError::filesystem)
+            .map_err(SnapshotError::Volume)?;
 
-        self.db.execute(
-            "UPDATE snapshots SET state = ?2 WHERE id = ?1",
-            (id, State::Taken),
-        )?;
+        self.db
+            .execute(
+                "UPDATE snapshots SET state = ?2 WHERE id = ?1",
+                (id, State::Taken),
+            )
+            .map_err(VolumeError::database)
+            .map_err(SnapshotError::Volume)?;
 
         snapshot.meta.state = State::Taken;
         DropGuard::dismiss(fail_guard);
@@ -245,15 +263,15 @@ pub struct List<'a> {
 }
 
 impl List<'_> {
-    pub fn finish(&mut self) -> Result<Snapshots<'_>> {
+    pub fn finish(&mut self) -> Result<Snapshots<'_>, VolumeError> {
         let stmt = self.stmt.insert(
             self.volume
                 .db
                 .prepare("SELECT * FROM snapshots ORDER BY ts")
-                .context("cannot prepare statement")?,
+                .map_err(VolumeError::database)?,
         );
 
-        let rows = stmt.query([]).context("cannot execute query")?;
+        let rows = stmt.query([]).map_err(VolumeError::database)?;
 
         Ok(Snapshots {
             volume: self.volume,
@@ -268,21 +286,21 @@ pub struct Snapshots<'a> {
 }
 
 impl<'a> Iterator for Snapshots<'a> {
-    type Item = Result<Snapshot<'a>>;
+    type Item = Result<Snapshot<'a>, VolumeError>;
 
     fn next(&mut self) -> Option<Self::Item> {
-        let row = match self.rows.next().transpose()? {
-            Ok(x) => x,
-            Err(e) => return Some(Err(e.into())),
+        let row = match self.rows.next().transpose()?.map_err(VolumeError::database) {
+            Ok(row) => (
+                row.get_unwrap(0),
+                row.get_unwrap(1),
+                row.get_unwrap(2),
+                row.get_unwrap(3),
+                row.get_unwrap(4),
+            ),
+            Err(e) => return Some(Err(e)),
         };
 
-        let id = row.get_unwrap(0);
-        let level = row.get_unwrap(1);
-        let ts = row.get_unwrap(2);
-        let state = row.get_unwrap(3);
-        let parent = row.get_unwrap(4);
-
-        let snapshot = Snapshot::from_row((id, level, ts, state, parent), self.volume);
+        let snapshot = Snapshot::from_row(row, self.volume);
         Some(Ok(snapshot))
     }
 
@@ -318,9 +336,12 @@ impl Delete<'_> {
         self
     }
 
-    pub fn finish(&mut self) -> Result<Deleted<'_>> {
-        let stmt = self.stmt.insert(self.volume.db.prepare(
-            "
+    pub fn finish(&mut self) -> Result<Deleted<'_>, VolumeError> {
+        let stmt = self.stmt.insert(
+            self.volume
+                .db
+                .prepare(
+                    "
             WITH RECURSIVE subtree AS (
                 SELECT *
                 FROM snapshots
@@ -338,9 +359,13 @@ impl Delete<'_> {
             WHERE id IN (SELECT id FROM subtree)
             RETURNING id, level, ts, state, parent
             ",
-        )?);
+                )
+                .map_err(VolumeError::database)?,
+        );
 
-        let rows = stmt.query((self.when.start.to_string(), self.when.end.to_string()))?;
+        let rows = stmt
+            .query((self.when.start.to_string(), self.when.end.to_string()))
+            .map_err(VolumeError::database)?;
 
         Ok(Deleted {
             volume: self.volume,
@@ -355,21 +380,21 @@ pub struct Deleted<'a> {
 }
 
 impl Iterator for Deleted<'_> {
-    type Item = Result<snapshot::Metadata>;
+    type Item = Result<snapshot::Metadata, VolumeError>;
 
     fn next(&mut self) -> Option<Self::Item> {
-        let row = match self.rows.next().transpose()? {
-            Ok(x) => x,
-            Err(e) => return Some(Err(e.into())),
+        let row = match self.rows.next().transpose()?.map_err(VolumeError::database) {
+            Ok(row) => (
+                row.get_unwrap(0),
+                row.get_unwrap(1),
+                row.get_unwrap(2),
+                row.get_unwrap(3),
+                row.get_unwrap(4),
+            ),
+            Err(e) => return Some(Err(e)),
         };
 
-        let id = row.get_unwrap(0);
-        let level = row.get_unwrap(1);
-        let ts = row.get_unwrap(2);
-        let state = row.get_unwrap(3);
-        let parent = row.get_unwrap(4);
-
-        let metadata = snapshot::Metadata::from_row((id, level, ts, state, parent), self.volume);
+        let metadata = snapshot::Metadata::from_row(row, self.volume);
 
         let _ = Btrfs::default()
             .subvolume(metadata.path())

@@ -7,8 +7,6 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::thread::{self, ScopedJoinHandle, ThreadId};
 
-use anyhow::{Result, bail};
-
 ///////////////////////////////////////////////////////////////////////////////
 
 macro_rules! try2 {
@@ -175,13 +173,16 @@ where
     out
 }
 
-pub fn db_migrate(db: &rusqlite::Connection, migrations: &[&str]) -> Result<()> {
+pub fn db_migrate(db: &rusqlite::Connection, migrations: &[&str]) -> rusqlite::Result<()> {
     loop {
-        let version: u32 = db.query_one("PRAGMA user_version", [], |row| row.get(0))?;
-        match (version as usize).cmp(&migrations.len()) {
+        let version: usize = db
+            .query_one("PRAGMA user_version", [], |row| row.get(0))
+            .map(|x: u32| x as usize)?;
+
+        match version.cmp(&migrations.len()) {
             Ordering::Less => {}
             Ordering::Equal => break,
-            Ordering::Greater => bail!("database version is from the future"),
+            Ordering::Greater => return Err(rusqlite::Error::InvalidDatabaseIndex(version)),
         }
 
         let query = format!(
@@ -191,7 +192,7 @@ BEGIN;
 PRAGMA user_version = {new_version};
 COMMIT;
 ",
-            body = migrations.get(version as usize).expect("checked above"),
+            body = migrations.get(version).expect("checked above"),
             new_version = version + 1,
         );
 
