@@ -15,6 +15,7 @@ use serde::Deserialize;
 
 use crate::btrfs::Btrfs;
 use crate::util::*;
+use crate::volume::error::OpenError;
 
 mod migrations;
 
@@ -113,17 +114,26 @@ impl Volume {
 ///////////////////////////////////////////////////////////////////////////////
 
 impl Volume {
-    pub fn open(&self) -> Result<OpenVolume<'_>, VolumeError> {
+    pub fn open(&self) -> Result<OpenVolume<'_>, OpenError> {
         let base_dir = self.path().join(".b2");
         io_ok_if(
             io::ErrorKind::AlreadyExists,
             Btrfs::default().subvolume(&base_dir).create().finish(),
         )
-        .map_err(VolumeError::filesystem)?;
+        .map_err(VolumeError::filesystem)
+        .map_err(OpenError::Volume)?;
 
         let snapshots_dir = base_dir.join("snapshots");
         io_ok_if(io::ErrorKind::AlreadyExists, fs::create_dir(&snapshots_dir))
-            .map_err(VolumeError::filesystem)?;
+            .map_err(VolumeError::filesystem)
+            .map_err(OpenError::Volume)?;
+
+        let Some(lock) = Lockfile::try_exclusive(base_dir.join(".lock"))
+            .map_err(VolumeError::filesystem)
+            .map_err(OpenError::Volume)?
+        else {
+            return Err(OpenError::Locked);
+        };
 
         let db = Connection::open_with_flags(
             base_dir.join("volume.db"),
@@ -131,11 +141,18 @@ impl Volume {
                 | rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE
                 | rusqlite::OpenFlags::SQLITE_OPEN_NOFOLLOW,
         )
-        .map_err(VolumeError::database)?;
+        .map_err(VolumeError::database)
+        .map_err(OpenError::Volume)?;
 
-        db_migrate(&db, migrations::MIGRATIONS).map_err(VolumeError::database)?;
+        db_migrate(&db, migrations::MIGRATIONS)
+            .map_err(VolumeError::database)
+            .map_err(OpenError::Volume)?;
 
-        Ok(OpenVolume { volume: self, db })
+        Ok(OpenVolume {
+            volume: self,
+            lock,
+            db,
+        })
     }
 }
 
@@ -144,6 +161,7 @@ impl Volume {
 #[derive(Debug)]
 pub struct OpenVolume<'a> {
     volume: &'a Volume,
+    lock: Lockfile,
     db: Connection,
 }
 

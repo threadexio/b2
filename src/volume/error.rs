@@ -32,6 +32,15 @@ impl VolumeError {
 ///////////////////////////////////////////////////////////////////////////////
 
 #[derive(Debug, Error)]
+pub enum OpenError {
+    #[error("volume is locked")]
+    Locked,
+
+    #[error(transparent)]
+    Volume(VolumeError),
+}
+
+#[derive(Debug, Error)]
 pub enum SnapshotError {
     #[error("snapshot must be promoted")]
     Promote(snapshot::Level),

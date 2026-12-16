@@ -1,11 +1,18 @@
 use std::cmp::Ordering;
 use std::collections::HashMap;
+use std::ffi::CString;
 use std::fmt::{self, Write};
 use std::io;
 use std::iter::FusedIterator;
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::thread::{self, ScopedJoinHandle, ThreadId};
+
+use libc::{
+    AT_FDCWD, LOCK_EX, LOCK_NB, LOCK_SH, LOCK_UN, O_CREAT, O_RDONLY, S_IRUSR, S_IWUSR, flock,
+    openat,
+};
 
 ///////////////////////////////////////////////////////////////////////////////
 
@@ -99,6 +106,62 @@ impl<T> FusedIterator for Join<'_, '_, T> {}
 
 ///////////////////////////////////////////////////////////////////////////////
 
+#[derive(Debug)]
+pub struct Lockfile(OwnedFd);
+
+impl Lockfile {
+    fn new(path: &Path, flags: i32) -> io::Result<Self> {
+        let path = CString::new(path.as_os_str().as_encoded_bytes()).map_err(io::Error::other)?;
+
+        #[expect(unsafe_code)]
+        let fd = cvt(unsafe {
+            openat(
+                AT_FDCWD,
+                path.as_ptr(),
+                O_RDONLY | O_CREAT,
+                S_IRUSR | S_IWUSR,
+            )
+        })
+        .map(|fd| unsafe { OwnedFd::from_raw_fd(fd) })?;
+
+        #[expect(unsafe_code)]
+        cvt(unsafe { flock(fd.as_raw_fd(), flags) })?;
+
+        Ok(Self(fd))
+    }
+
+    pub fn exclusive<P: AsRef<Path>>(path: P) -> io::Result<Self> {
+        Self::new(path.as_ref(), LOCK_EX)
+    }
+
+    pub fn try_exclusive<P: AsRef<Path>>(path: P) -> io::Result<Option<Self>> {
+        io_none_if(
+            io::ErrorKind::WouldBlock,
+            Self::new(path.as_ref(), LOCK_EX | LOCK_NB),
+        )
+    }
+
+    pub fn shared<P: AsRef<Path>>(path: P) -> io::Result<Self> {
+        Self::new(path.as_ref(), LOCK_SH)
+    }
+
+    pub fn try_shared<P: AsRef<Path>>(path: P) -> io::Result<Option<Self>> {
+        io_none_if(
+            io::ErrorKind::WouldBlock,
+            Self::new(path.as_ref(), LOCK_SH | LOCK_NB),
+        )
+    }
+}
+
+impl Drop for Lockfile {
+    fn drop(&mut self) {
+        #[expect(unsafe_code)]
+        let _ = cvt(unsafe { flock(self.0.as_raw_fd(), LOCK_UN) });
+    }
+}
+
+///////////////////////////////////////////////////////////////////////////////
+
 #[expect(non_camel_case_types)]
 pub struct escape_path<'a>(pub &'a [u8]);
 
@@ -144,6 +207,14 @@ pub fn cvt(r: i32) -> io::Result<i32> {
         Err(io::Error::last_os_error())
     } else {
         Ok(r)
+    }
+}
+
+pub fn io_none_if<T>(kind: io::ErrorKind, r: io::Result<T>) -> io::Result<Option<T>> {
+    match r {
+        Ok(x) => Ok(Some(x)),
+        Err(e) if e.kind() == kind => Ok(None),
+        Err(e) => Err(e),
     }
 }
 
