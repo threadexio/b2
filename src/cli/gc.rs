@@ -1,14 +1,12 @@
-use std::io::Write;
 use std::process::ExitCode;
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use jiff::Timestamp;
 use magic_args::Mut;
 
-use crate::cli::Output;
 use crate::config::Config;
 use crate::util::*;
-use crate::volume::Deleted;
+use crate::volume::Selector;
 
 ///////////////////////////////////////////////////////////////////////////////
 
@@ -25,24 +23,27 @@ pub struct Args {
 
     #[clap(
         long,
-        help = "Delete all snapshots older than this point in time.",
+        help = "Delete snapshots taken after this point in time.",
         value_name = "TIMESTAMP",
         value_hint = clap::ValueHint::Unknown
     )]
-    older_than: CliTimestamp,
+    since: Option<CliTimestamp>,
 
     #[clap(
         long,
-        help = "Delete all snapshots newer than this point in time.",
+        help = "Delete snapshots taken before this point in time.",
         value_name = "TIMESTAMP",
         value_hint = clap::ValueHint::Unknown
     )]
-    newer_than: Option<CliTimestamp>,
+    until: Option<CliTimestamp>,
+
+    #[clap(long, help = "Do not delete snapshots from the disk.")]
+    dry_run: bool,
 }
 
 ///////////////////////////////////////////////////////////////////////////////
 
-pub fn run(global: &super::Args, args: &Args, config: Mut<Config>) -> Result<ExitCode> {
+pub fn run(args: &Args, config: Mut<Config>) -> Result<ExitCode> {
     let volume = config
         .volumes
         .get(&args.volume)
@@ -50,22 +51,26 @@ pub fn run(global: &super::Args, args: &Args, config: Mut<Config>) -> Result<Exi
         .open()
         .context("cannot open volume")?;
 
-    let before = args.older_than.0;
-    let after = args.newer_than.map(|x| x.0).unwrap_or(Timestamp::MIN);
+    let selector = match (args.since, args.until) {
+        (None, None) => bail!("refusing to delete all snapshots"),
+        (Some(since), None) => Selector::Time(since.0..Timestamp::MAX),
+        (None, Some(until)) => Selector::Time(Timestamp::MIN..until.0),
+        (Some(since), Some(until)) => Selector::Time(since.0..until.0),
+    };
 
-    let mut deleted = volume.delete().when(after..before);
-    let deleted = deleted.finish().context("cannot delete snapshots")?;
+    let snapshots = volume
+        .snapshots(selector)
+        .context("cannot list snapshots")?;
 
-    format_deleted(deleted, &mut std::io::stderr(), global.output)?;
-    Ok(ExitCode::SUCCESS)
-}
+    for snapshot in snapshots {
+        let snapshot = snapshot?;
 
-fn format_deleted(deleted: Deleted<'_>, out: &mut dyn Write, _output: Output) -> Result<()> {
-    for r in deleted {
-        let metadata = r?;
+        println!("{}", snapshot.name());
 
-        writeln!(out, "{}", metadata.name())?;
+        if !args.dry_run {
+            snapshot.delete().context("cannot delete snapshot")?;
+        }
     }
 
-    Ok(())
+    Ok(ExitCode::SUCCESS)
 }
