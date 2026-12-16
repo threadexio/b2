@@ -65,7 +65,7 @@ impl FromStr for CliTimestamp {
 ///////////////////////////////////////////////////////////////////////////////
 
 pub fn run(global: &super::Args, args: &Args, config: Mut<Config>) -> Result<ExitCode> {
-    let volume = config
+    let mut volume = config
         .volumes
         .get(&args.volume)
         .with_context(|| format!("volume '{}' is not defined", args.volume))?

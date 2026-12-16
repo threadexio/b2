@@ -1,6 +1,5 @@
 use std::cmp::min;
-use std::collections::HashMap;
-use std::iter::FusedIterator;
+use std::collections::{HashMap, VecDeque};
 use std::mem::DropGuard;
 use std::ops::{Deref, Range};
 use std::path::{Path, PathBuf};
@@ -9,7 +8,6 @@ use std::{fs, io};
 use jiff::Timestamp;
 use module::Merge;
 use module::types::{Ordered, Overridable};
-use rusqlite::fallible_streaming_iterator::FallibleStreamingIterator;
 use rusqlite::{Connection, OptionalExtension, Rows, Statement};
 use serde::Deserialize;
 
@@ -266,68 +264,68 @@ impl OpenVolume<'_> {
 ///////////////////////////////////////////////////////////////////////////////
 
 impl OpenVolume<'_> {
-    pub fn list(&self) -> List<'_> {
-        List {
-            volume: self,
-            stmt: None,
-        }
-    }
-}
-
-#[derive(Debug)]
-pub struct List<'a> {
-    volume: &'a OpenVolume<'a>,
-    stmt: Option<Statement<'a>>,
-}
-
-impl List<'_> {
-    pub fn finish(&mut self) -> Result<Snapshots<'_>, VolumeError> {
-        let stmt = self.stmt.insert(
-            self.volume
-                .db
-                .prepare("SELECT * FROM snapshots ORDER BY ts")
-                .map_err(VolumeError::database)?,
-        );
-
-        let rows = stmt.query([]).map_err(VolumeError::database)?;
+    pub fn snapshots(&self) -> Result<Snapshots<'_>, VolumeError> {
+        let stmt = self
+            .db
+            .prepare("SELECT * FROM snapshots WHERE id > ?1 ORDER BY ts LIMIT ?2")
+            .map_err(VolumeError::database)?;
 
         Ok(Snapshots {
-            volume: self.volume,
-            rows,
+            volume: self,
+            stmt,
+            last_id: 0,
+            buf: VecDeque::new(),
         })
     }
 }
 
+#[derive(Debug)]
 pub struct Snapshots<'a> {
     volume: &'a OpenVolume<'a>,
-    rows: Rows<'a>,
+    stmt: Statement<'a>,
+    last_id: i64,
+    buf: VecDeque<Snapshot<'a>>,
 }
 
 impl<'a> Iterator for Snapshots<'a> {
     type Item = Result<Snapshot<'a>, VolumeError>;
 
     fn next(&mut self) -> Option<Self::Item> {
-        let row = match self.rows.next().transpose()?.map_err(VolumeError::database) {
-            Ok(row) => (
-                row.get_unwrap(0),
-                row.get_unwrap(1),
-                row.get_unwrap(2),
-                row.get_unwrap(3),
-                row.get_unwrap(4),
-            ),
-            Err(e) => return Some(Err(e)),
-        };
+        if let Err(e) = self.fill_buf() {
+            return Some(Err(e));
+        }
 
-        let snapshot = Snapshot::from_row(row, self.volume);
-        Some(Ok(snapshot))
-    }
-
-    fn size_hint(&self) -> (usize, Option<usize>) {
-        self.rows.size_hint()
+        self.buf.pop_front().map(Ok)
     }
 }
 
-impl FusedIterator for Snapshots<'_> {}
+impl Snapshots<'_> {
+    fn fill_buf(&mut self) -> Result<(), VolumeError> {
+        if !self.buf.is_empty() {
+            return Ok(());
+        }
+
+        let mut rows = self
+            .stmt
+            .query((self.last_id, 256))
+            .map_err(VolumeError::database)?;
+
+        while let Some(row) = rows.next().map_err(VolumeError::database)? {
+            self.buf.push_back(Snapshot::from_row(
+                (
+                    row.get_unwrap(0),
+                    row.get_unwrap(1),
+                    row.get_unwrap(2),
+                    row.get_unwrap(3),
+                    row.get_unwrap(4),
+                ),
+                self.volume,
+            ));
+        }
+
+        Ok(())
+    }
+}
 
 ///////////////////////////////////////////////////////////////////////////////
 

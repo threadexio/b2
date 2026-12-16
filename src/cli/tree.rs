@@ -34,9 +34,7 @@ pub fn run(global: &super::Args, args: &Args, config: Mut<Config>) -> Result<Exi
         .open()
         .context("cannot open volume")?;
 
-    let mut snapshots = volume.list();
-    let snapshots = snapshots.finish().context("cannot list snapshots")?;
-
+    let snapshots = volume.snapshots().context("cannot list snapshots")?;
     format_tree(snapshots, &mut std::io::stderr(), global.output)?;
     Ok(ExitCode::SUCCESS)
 }
