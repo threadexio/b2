@@ -264,27 +264,24 @@ impl OpenVolume<'_> {
 ///////////////////////////////////////////////////////////////////////////////
 
 impl OpenVolume<'_> {
-    pub fn snapshots(&self) -> Result<Snapshots<'_>, VolumeError> {
-        let stmt = self
-            .db
-            .prepare("SELECT * FROM snapshots WHERE id > ?1 ORDER BY ts LIMIT ?2")
-            .map_err(VolumeError::database)?;
-
-        Ok(Snapshots {
+    pub fn snapshots(&self) -> Snapshots<'_> {
+        Snapshots {
             volume: self,
-            stmt,
+            stmt: None,
             last_id: 0,
             buf: VecDeque::new(),
-        })
+            done: false,
+        }
     }
 }
 
 #[derive(Debug)]
 pub struct Snapshots<'a> {
     volume: &'a OpenVolume<'a>,
-    stmt: Statement<'a>,
+    stmt: Option<Statement<'a>>,
     last_id: i64,
-    buf: VecDeque<Snapshot<'a>>,
+    buf: VecDeque<snapshot::MetadataRow>,
+    done: bool,
 }
 
 impl<'a> Iterator for Snapshots<'a> {
@@ -295,32 +292,49 @@ impl<'a> Iterator for Snapshots<'a> {
             return Some(Err(e));
         }
 
-        self.buf.pop_front().map(Ok)
+        self.buf
+            .pop_front()
+            .map(|row| Ok(Snapshot::from_row(row, self.volume)))
     }
 }
 
 impl Snapshots<'_> {
     fn fill_buf(&mut self) -> Result<(), VolumeError> {
-        if !self.buf.is_empty() {
+        if !self.buf.is_empty() || self.done {
             return Ok(());
         }
 
-        let mut rows = self
-            .stmt
+        let stmt = match self.stmt {
+            Some(ref mut x) => x,
+            None => self.stmt.insert(
+                self.volume
+                    .db
+                    .prepare("SELECT * FROM snapshots WHERE id > ?1 ORDER BY id LIMIT ?2")
+                    .map_err(VolumeError::database)?,
+            ),
+        };
+
+        let mut rows = stmt
             .query((self.last_id, 256))
             .map_err(VolumeError::database)?;
 
+        let mut n = 0;
         while let Some(row) = rows.next().map_err(VolumeError::database)? {
-            self.buf.push_back(Snapshot::from_row(
-                (
-                    row.get_unwrap(0),
-                    row.get_unwrap(1),
-                    row.get_unwrap(2),
-                    row.get_unwrap(3),
-                    row.get_unwrap(4),
-                ),
-                self.volume,
-            ));
+            let row = (
+                row.get_unwrap(0),
+                row.get_unwrap(1),
+                row.get_unwrap(2),
+                row.get_unwrap(3),
+                row.get_unwrap(4),
+            );
+
+            self.last_id = row.0;
+            self.buf.push_back(row);
+            n += 1;
+        }
+
+        if n == 0 {
+            self.done = true;
         }
 
         Ok(())

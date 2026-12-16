@@ -34,7 +34,7 @@ pub fn run(global: &super::Args, args: &Args, config: Mut<Config>) -> Result<Exi
         .open()
         .context("cannot open volume")?;
 
-    let snapshots = volume.snapshots().context("cannot list snapshots")?;
+    let snapshots = volume.snapshots();
     format_tree(snapshots, &mut std::io::stderr(), global.output)?;
     Ok(ExitCode::SUCCESS)
 }
@@ -43,7 +43,7 @@ fn format_tree(snapshots: Snapshots<'_>, out: &mut dyn Write, output: Output) ->
     let mut snapshots = snapshots.peekable();
 
     while let Some(r) = snapshots.next() {
-        let snapshot = r?;
+        let snapshot = r.context("cannot list snapshots")?;
         let next = snapshots.peek();
 
         if snapshot.level() > Level::root() {
