@@ -9,7 +9,7 @@ use arrayvec::ArrayVec;
 use jiff::Timestamp;
 use module::Merge;
 use module::types::{Ordered, Overridable};
-use rusqlite::{Connection, OptionalExtension, Rows, Statement};
+use rusqlite::{Connection, OptionalExtension, Statement};
 use serde::Deserialize;
 
 use crate::btrfs::Btrfs;
@@ -47,18 +47,23 @@ pub struct Config {
     pub attributes: Option<Overridable<HashMap<String, Overridable<String>>>>,
 }
 
-impl TryFrom<(String, Config)> for Volume {
+impl TryFrom<Config> for Volume {
     type Error = anyhow::Error;
 
-    fn try_from((name, x): (String, Config)) -> Result<Self, Self::Error> {
+    fn try_from(x: Config) -> Result<Self, Self::Error> {
         use anyhow::Context;
+
+        let path = x
+            .path
+            .map(Overridable::into_value)
+            .context("missing 'path'")?;
 
         let name = escape_path(
             x.name
                 .as_ref()
                 .map(Overridable::as_ref)
-                .unwrap_or(&name)
-                .as_bytes(),
+                .map(String::as_bytes)
+                .unwrap_or_else(|| path.as_os_str().as_encoded_bytes()),
         )
         .to_string();
 
@@ -66,10 +71,7 @@ impl TryFrom<(String, Config)> for Volume {
             Result::<Self, Self::Error>::Ok(Self {
                 name: name.clone(),
 
-                path: x
-                    .path
-                    .map(Overridable::into_value)
-                    .context("missing 'path'")?,
+                path,
 
                 remotes: x
                     .remotes

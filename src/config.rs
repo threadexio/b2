@@ -35,8 +35,8 @@ impl Config {
             volumes: x
                 .volumes
                 .into_iter()
-                .filter(|(_, volume)| volume.enable.as_deref().copied().unwrap_or(true))
-                .map(|(name, volume)| (name, volume.inner))
+                .filter(|volume| volume.enable.as_deref().copied().unwrap_or(true))
+                .map(|volume| volume.inner)
                 .map(volume::Volume::try_from)
                 .map(|volume| volume.map(|x| (x.name().to_owned(), x)))
                 .collect::<Result<_>>()?,
@@ -56,7 +56,7 @@ mod file {
         pub remotes: HashMap<String, Remote>,
 
         #[serde(default, rename = "volume")]
-        pub volumes: HashMap<String, Volume>,
+        pub volumes: Vec<Volume>,
     }
 
     #[derive(Debug, Deserialize, Merge)]
