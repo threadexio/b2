@@ -1,13 +1,13 @@
 use std::io::Write;
 use std::process::ExitCode;
-use std::str::FromStr;
 
 use anyhow::{Context, Result};
-use jiff::{Span, Timestamp, ZonedDateTime};
+use jiff::Timestamp;
 use magic_args::Mut;
 
 use crate::cli::Output;
 use crate::config::Config;
+use crate::util::*;
 use crate::volume::Deleted;
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -38,28 +38,6 @@ pub struct Args {
         value_hint = clap::ValueHint::Unknown
     )]
     newer_than: Option<CliTimestamp>,
-}
-
-#[derive(Debug, Clone, Copy)]
-struct CliTimestamp(Timestamp);
-
-impl FromStr for CliTimestamp {
-    type Err = anyhow::Error;
-
-    fn from_str(s: &str) -> Result<Self, Self::Err> {
-        None.or_else(|| Timestamp::from_str(s).ok())
-            .or_else(|| {
-                Span::from_str(s)
-                    .map(|x| {
-                        let now = ZonedDateTime::now();
-                        let offset = x.to_duration(&now).expect("invalid offset");
-                        (now - offset.abs()).timestamp()
-                    })
-                    .ok()
-            })
-            .map(Self)
-            .context("invalid timestamp")
-    }
 }
 
 ///////////////////////////////////////////////////////////////////////////////

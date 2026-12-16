@@ -5,6 +5,7 @@ use std::ops::{Deref, Range};
 use std::path::{Path, PathBuf};
 use std::{fs, io};
 
+use arrayvec::ArrayVec;
 use jiff::Timestamp;
 use module::Merge;
 use module::types::{Ordered, Overridable};
@@ -263,22 +264,41 @@ impl OpenVolume<'_> {
 
 ///////////////////////////////////////////////////////////////////////////////
 
+#[derive(Debug, Default, Clone)]
+pub enum Selector {
+    #[default]
+    All,
+    Time(Range<Timestamp>),
+}
+
 impl OpenVolume<'_> {
-    pub fn snapshots(&self) -> Snapshots<'_> {
-        Snapshots {
+    pub fn snapshots(&self, selector: Selector) -> Result<Snapshots<'_>, VolumeError> {
+        let sql_query = format!(
+            "SELECT * FROM snapshots WHERE id > :last_id AND {} ORDER BY id LIMIT :limit",
+            match selector {
+                Selector::All => "1 = 1",
+                Selector::Time(_) => ":start <= ts AND ts < :end",
+            }
+        );
+
+        let stmt = self.db.prepare(&sql_query).map_err(VolumeError::database)?;
+
+        Ok(Snapshots {
             volume: self,
-            stmt: None,
+            stmt,
+            selector,
             last_id: 0,
             buf: VecDeque::new(),
             done: false,
-        }
+        })
     }
 }
 
 #[derive(Debug)]
 pub struct Snapshots<'a> {
     volume: &'a OpenVolume<'a>,
-    stmt: Option<Statement<'a>>,
+    stmt: Statement<'a>,
+    selector: Selector,
     last_id: i64,
     buf: VecDeque<snapshot::MetadataRow>,
     done: bool,
@@ -304,18 +324,23 @@ impl Snapshots<'_> {
             return Ok(());
         }
 
-        let stmt = match self.stmt {
-            Some(ref mut x) => x,
-            None => self.stmt.insert(
-                self.volume
-                    .db
-                    .prepare("SELECT * FROM snapshots WHERE id > ?1 ORDER BY id LIMIT ?2")
-                    .map_err(VolumeError::database)?,
-            ),
-        };
+        use rusqlite::types::Value;
 
-        let mut rows = stmt
-            .query((self.last_id, 256))
+        let mut params: ArrayVec<(&str, Value), 4> = ArrayVec::new();
+        params.push((":last_id", Value::Integer(self.last_id)));
+        params.push((":limit", Value::Integer(256)));
+
+        match self.selector {
+            Selector::All => {}
+            Selector::Time(ref range) => {
+                params.push((":start", Value::Text(range.start.to_string())));
+                params.push((":end", Value::Text(range.end.to_string())));
+            }
+        }
+
+        let mut rows = self
+            .stmt
+            .query(params.as_slice())
             .map_err(VolumeError::database)?;
 
         let mut n = 0;

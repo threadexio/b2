@@ -6,9 +6,12 @@ use std::io;
 use std::iter::FusedIterator;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::path::{Path, PathBuf};
+use std::str::FromStr;
 use std::sync::mpsc;
 use std::thread::{self, ScopedJoinHandle, ThreadId};
 
+use anyhow::Context;
+use jiff::{Span, Timestamp, ZonedDateTime};
 use libc::{
     AT_FDCWD, LOCK_EX, LOCK_NB, LOCK_SH, LOCK_UN, O_CREAT, O_RDONLY, S_IRUSR, S_IWUSR, flock,
     openat,
@@ -157,6 +160,36 @@ impl Drop for Lockfile {
     fn drop(&mut self) {
         #[expect(unsafe_code)]
         let _ = cvt(unsafe { flock(self.0.as_raw_fd(), LOCK_UN) });
+    }
+}
+
+///////////////////////////////////////////////////////////////////////////////
+
+#[derive(Debug, Clone, Copy)]
+pub struct CliTimestamp(pub Timestamp);
+
+impl FromStr for CliTimestamp {
+    type Err = anyhow::Error;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        None.or_else(|| Timestamp::from_str(s).ok())
+            .or_else(|| {
+                Span::from_str(s)
+                    .map(|x| {
+                        let now = ZonedDateTime::now();
+                        let offset = x.to_duration(&now).expect("invalid offset");
+                        (now - offset.abs()).timestamp()
+                    })
+                    .ok()
+            })
+            .map(Self)
+            .context("invalid timestamp")
+    }
+}
+
+impl From<CliTimestamp> for Timestamp {
+    fn from(x: CliTimestamp) -> Self {
+        x.0
     }
 }
 

@@ -12,6 +12,7 @@ license = "GPL-3.0-or-later"
 
 [dependencies]
 anyhow = { version = "1" }
+arrayvec = "0.7.9"
 btrfs-uapi = { version = "0.13.0" }
 clap = { version = "4.6.10", features = ["derive"] }
 jiff = "1.1.1"
