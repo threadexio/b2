@@ -50,8 +50,8 @@ pub fn run(args: &Args, config: Mut<Config>) -> Result<ExitCode> {
         })
         .collect::<Result<_>>()?;
 
-    let mut volume = volume.open().context("cannot open volume")?;
-    let mut snapshot = do_snapshot(&mut volume, Level::from_raw(args.level))?;
+    let volume = volume.open().context("cannot open volume")?;
+    let mut snapshot = do_snapshot(&volume, Level::from_raw(args.level))?;
 
     let mut secured = false;
     thread::scope(|scope| {
@@ -104,7 +104,7 @@ pub fn run(args: &Args, config: Mut<Config>) -> Result<ExitCode> {
     Ok(ExitCode::SUCCESS)
 }
 
-fn do_snapshot<'a>(volume: &'a mut OpenVolume<'_>, mut level: Level) -> Result<Snapshot<'a>> {
+fn do_snapshot<'a>(volume: &'a OpenVolume<'_>, mut level: Level) -> Result<Snapshot<'a>> {
     loop {
         match volume.snapshot(level) {
             Ok(x) => break Ok(x),

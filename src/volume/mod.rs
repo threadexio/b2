@@ -178,7 +178,7 @@ impl Deref for OpenVolume<'_> {
 ///////////////////////////////////////////////////////////////////////////////
 
 impl OpenVolume<'_> {
-    pub fn snapshot(&mut self, level: snapshot::Level) -> Result<Snapshot<'_>, SnapshotError> {
+    pub fn snapshot(&self, level: snapshot::Level) -> Result<Snapshot<'_>, SnapshotError> {
         use snapshot::*;
 
         let last_level: Option<Level> = self
