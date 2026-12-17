@@ -5,12 +5,14 @@ use std::process::ExitCode;
 use anyhow::{Context, Result};
 use jiff::Timestamp;
 use magic_args::Mut;
+use pql::prelude::*;
 
 use crate::cli::Output;
 use crate::config::Config;
 use crate::util::*;
-use crate::volume::snapshot::Level;
-use crate::volume::{Selector, Snapshot, Snapshots, snapshot};
+use crate::volume::Snapshot;
+use crate::volume::ql::*;
+use crate::volume::snapshot::{self, Level};
 
 ///////////////////////////////////////////////////////////////////////////////
 
@@ -59,10 +61,7 @@ pub fn run(global: &super::Args, args: &Args, config: Mut<Config>) -> Result<Exi
         (Some(since), Some(until)) => Selector::Time(since.0..until.0),
     };
 
-    let snapshots = volume
-        .snapshots(selector)
-        .context("cannot list snapshots")?;
-
+    let snapshots = volume.query(selector);
     format_tree(snapshots, &mut std::io::stderr(), global.output)?;
     Ok(ExitCode::SUCCESS)
 }
@@ -71,7 +70,7 @@ fn format_tree(snapshots: Snapshots<'_>, out: &mut dyn Write, output: Output) ->
     let mut snapshots = snapshots.peekable();
 
     while let Some(r) = snapshots.next() {
-        let snapshot = r?;
+        let snapshot = r.context("cannot list snapshots")?;
         let next = snapshots.peek();
 
         if snapshot.level() > Level::root() {

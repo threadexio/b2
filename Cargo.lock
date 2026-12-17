@@ -87,6 +87,7 @@ dependencies = [
  "module",
  "module-util",
  "nu-ansi-term",
+ "pql",
  "rusqlite",
  "serde",
  "thiserror",
@@ -676,6 +677,12 @@ checksum = "10ab3eb7f3becc3a1cbc4f2c6f20267996cfc1a6467a873763411b136a122715"
 dependencies = [
  "portable-atomic",
 ]
+
+[[package]]
+name = "pql"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "10bbfb3b9636d24d639fe41cace998cbd8514d9c475f4e93e0cbe6c9a3815f32"
 
 [[package]]
 name = "prettyplease"

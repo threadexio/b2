@@ -10,12 +10,15 @@ use std::str::FromStr;
 use std::sync::mpsc;
 use std::thread::{self, ScopedJoinHandle, ThreadId};
 
-use anyhow::Context;
+use anyhow::{Context, Result, bail};
 use jiff::{Span, Timestamp, ZonedDateTime};
 use libc::{
     AT_FDCWD, LOCK_EX, LOCK_NB, LOCK_SH, LOCK_UN, O_CREAT, O_RDONLY, S_IRUSR, S_IWUSR, flock,
     openat,
 };
+
+use crate::remote::Remote;
+use crate::volume::Snapshot;
 
 ///////////////////////////////////////////////////////////////////////////////
 
@@ -301,6 +304,61 @@ COMMIT;
         );
 
         db.execute_batch(&query)?;
+    }
+
+    Ok(())
+}
+
+pub fn upload_snapshot_to_remotes<'a, I>(snapshot: &mut Snapshot<'_>, remotes: I) -> Result<()>
+where
+    I: IntoIterator<Item = &'a Remote>,
+{
+    let mut secured = false;
+    thread::scope(|scope| {
+        let mut js = ScopedJoinSet::new();
+
+        for remote in remotes {
+            js.spawn(scope, {
+                let mut remote_stream = remote
+                    .upload(snapshot)
+                    .context("cannot open remote stream")?;
+
+                let mut snapshot_stream = snapshot
+                    .stream()
+                    .incremental(true)
+                    .finish()
+                    .context("cannot stream snapshot")?;
+
+                move || {
+                    error_span!("remote", name = remote.name()).in_scope(|| {
+                        (
+                            remote,
+                            io::copy(&mut snapshot_stream, &mut remote_stream).map(drop),
+                        )
+                    })
+                }
+            });
+        }
+
+        for (remote, result) in js.join() {
+            match result.with_context(|| format!("remote '{}'", remote.name())) {
+                Ok(()) => {
+                    secured = true;
+                }
+
+                Err(e) => {
+                    error!("{e:#}");
+                }
+            }
+        }
+
+        Result::<_>::Ok(())
+    })?;
+
+    if secured {
+        snapshot.secured().context("cannot secure snapshot")?;
+    } else {
+        bail!("no remotes have a complete copy of the snapshot");
     }
 
     Ok(())

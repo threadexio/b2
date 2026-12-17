@@ -1,15 +1,13 @@
 use std::cmp::min;
-use std::collections::{HashMap, VecDeque};
+use std::collections::HashMap;
 use std::mem::DropGuard;
-use std::ops::{Deref, Range};
+use std::ops::Deref;
 use std::path::{Path, PathBuf};
 use std::{fs, io};
 
-use arrayvec::ArrayVec;
-use jiff::Timestamp;
 use module::Merge;
 use module::types::{Ordered, Overridable};
-use rusqlite::{Connection, OptionalExtension, Statement};
+use rusqlite::{Connection, OptionalExtension};
 use serde::Deserialize;
 
 use crate::btrfs::Btrfs;
@@ -19,6 +17,9 @@ use crate::volume::error::OpenError;
 mod migrations;
 
 ///////////////////////////////////////////////////////////////////////////////
+
+pub mod ql;
+pub use self::ql::Snapshots;
 
 pub mod error;
 pub use self::error::{SnapshotError, VolumeError};
@@ -261,109 +262,5 @@ impl OpenVolume<'_> {
         snapshot.meta.state = State::Taken;
         DropGuard::dismiss(fail_guard);
         Ok(snapshot)
-    }
-}
-
-///////////////////////////////////////////////////////////////////////////////
-
-#[derive(Debug, Default, Clone)]
-pub enum Selector {
-    #[default]
-    All,
-    Time(Range<Timestamp>),
-}
-
-impl OpenVolume<'_> {
-    pub fn snapshots(&self, selector: Selector) -> Result<Snapshots<'_>, VolumeError> {
-        let sql_query = format!(
-            "SELECT * FROM snapshots WHERE id > :last_id AND {} ORDER BY id LIMIT :limit",
-            match selector {
-                Selector::All => "1 = 1",
-                Selector::Time(_) => ":start <= ts AND ts < :end",
-            }
-        );
-
-        let stmt = self.db.prepare(&sql_query).map_err(VolumeError::database)?;
-
-        Ok(Snapshots {
-            volume: self,
-            stmt,
-            selector,
-            last_id: 0,
-            buf: VecDeque::new(),
-            done: false,
-        })
-    }
-}
-
-#[derive(Debug)]
-pub struct Snapshots<'a> {
-    volume: &'a OpenVolume<'a>,
-    stmt: Statement<'a>,
-    selector: Selector,
-    last_id: i64,
-    buf: VecDeque<snapshot::MetadataRow>,
-    done: bool,
-}
-
-impl<'a> Iterator for Snapshots<'a> {
-    type Item = Result<Snapshot<'a>, VolumeError>;
-
-    fn next(&mut self) -> Option<Self::Item> {
-        if let Err(e) = self.fill_buf() {
-            return Some(Err(e));
-        }
-
-        self.buf
-            .pop_front()
-            .map(|row| Ok(Snapshot::from_row(row, self.volume)))
-    }
-}
-
-impl Snapshots<'_> {
-    fn fill_buf(&mut self) -> Result<(), VolumeError> {
-        if !self.buf.is_empty() || self.done {
-            return Ok(());
-        }
-
-        use rusqlite::types::Value;
-
-        let mut params: ArrayVec<(&str, Value), 4> = ArrayVec::new();
-        params.push((":last_id", Value::Integer(self.last_id)));
-        params.push((":limit", Value::Integer(256)));
-
-        match self.selector {
-            Selector::All => {}
-            Selector::Time(ref range) => {
-                params.push((":start", Value::Text(range.start.to_string())));
-                params.push((":end", Value::Text(range.end.to_string())));
-            }
-        }
-
-        let mut rows = self
-            .stmt
-            .query(params.as_slice())
-            .map_err(VolumeError::database)?;
-
-        let mut n = 0;
-        while let Some(row) = rows.next().map_err(VolumeError::database)? {
-            let row = (
-                row.get_unwrap(0),
-                row.get_unwrap(1),
-                row.get_unwrap(2),
-                row.get_unwrap(3),
-                row.get_unwrap(4),
-            );
-
-            self.last_id = row.0;
-            self.buf.push_back(row);
-            n += 1;
-        }
-
-        if n == 0 {
-            self.done = true;
-        }
-
-        Ok(())
     }
 }

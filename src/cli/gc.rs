@@ -3,10 +3,11 @@ use std::process::ExitCode;
 use anyhow::{Context, Result, bail};
 use jiff::Timestamp;
 use magic_args::Mut;
+use pql::prelude::*;
 
 use crate::config::Config;
 use crate::util::*;
-use crate::volume::Selector;
+use crate::volume::ql::Selector;
 
 ///////////////////////////////////////////////////////////////////////////////
 
@@ -58,11 +59,7 @@ pub fn run(args: &Args, config: Mut<Config>) -> Result<ExitCode> {
         (Some(since), Some(until)) => Selector::Time(since.0..until.0),
     };
 
-    let snapshots = volume
-        .snapshots(selector)
-        .context("cannot list snapshots")?;
-
-    for snapshot in snapshots {
+    for snapshot in volume.query(selector) {
         let snapshot = snapshot?;
 
         println!("{}", snapshot.name());

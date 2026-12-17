@@ -1,7 +1,6 @@
 use std::process::ExitCode;
-use std::{io, thread};
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
 use magic_args::Mut;
 
 use crate::config::Config;
@@ -53,54 +52,7 @@ pub fn run(args: &Args, config: Mut<Config>) -> Result<ExitCode> {
     let volume = volume.open().context("cannot open volume")?;
     let mut snapshot = do_snapshot(&volume, Level::from_raw(args.level))?;
 
-    let mut secured = false;
-    thread::scope(|scope| {
-        let mut js = ScopedJoinSet::new();
-
-        for remote in remotes {
-            js.spawn(scope, {
-                let mut remote_stream = remote
-                    .upload(&snapshot)
-                    .context("cannot open remote stream")?;
-
-                let mut snapshot_stream = snapshot
-                    .stream()
-                    .incremental(true)
-                    .finish()
-                    .context("cannot stream snapshot")?;
-
-                move || {
-                    error_span!("remote", name = remote.name()).in_scope(|| {
-                        (
-                            remote,
-                            io::copy(&mut snapshot_stream, &mut remote_stream).map(drop),
-                        )
-                    })
-                }
-            });
-        }
-
-        for (remote, result) in js.join() {
-            match result.with_context(|| format!("remote '{}'", remote.name())) {
-                Ok(()) => {
-                    secured = true;
-                }
-
-                Err(e) => {
-                    error!("{e:#}");
-                }
-            }
-        }
-
-        Result::<_>::Ok(())
-    })?;
-
-    if secured {
-        snapshot.secured().context("cannot secure snapshot")?;
-    } else {
-        bail!("no remotes have a complete copy of the snapshot");
-    }
-
+    upload_snapshot_to_remotes(&mut snapshot, remotes)?;
     Ok(ExitCode::SUCCESS)
 }
 
