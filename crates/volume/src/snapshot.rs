@@ -1,4 +1,4 @@
-use std::fmt;
+use std::fmt::{self, Write};
 use std::hash::{Hash, Hasher};
 use std::io::{self, Read};
 use std::marker::PhantomData;
@@ -93,6 +93,17 @@ impl State {
     #[must_use]
     pub fn is_failed(&self) -> bool {
         matches!(self, Self::Failed)
+    }
+}
+
+impl fmt::Display for State {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_char(match self {
+            Self::New => 'N',
+            Self::Taken => 'T',
+            Self::Secured => 'S',
+            Self::Failed => 'F',
+        })
     }
 }
 

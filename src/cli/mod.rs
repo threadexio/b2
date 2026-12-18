@@ -34,6 +34,7 @@ pub struct Args {
         value_name = "LOG_LEVEL",
         default_value = DEFAULT_LOG_LEVEL,
         require_equals = true,
+        global = true,
     )]
     pub log_level: LogLevel,
 
@@ -45,15 +46,20 @@ pub struct Args {
         num_args = 0..=1,
         require_equals = true,
         default_missing_value = "auto",
+        global = true,
     )]
     pub color: Color,
+
+    #[clap(short, long, help = "Use a machine-friendly output format.")]
+    pub porcelain: bool,
 
     #[clap(
         long,
         help = "Path to the configuration file.",
         value_name = "FILE",
         default_value = DEFAULT_CONFIG_PATH,
-        value_hint = clap::ValueHint::FilePath
+        value_hint = clap::ValueHint::FilePath,
+        global = true,
     )]
     pub config: PathBuf,
 
@@ -94,6 +100,7 @@ pub enum Output {
     HumanPretty,
     #[default]
     Human,
+    Machine,
 }
 
 const DEFAULT_LOG_LEVEL: &str = cfg_select! {
@@ -111,16 +118,19 @@ const DEFAULT_CONFIG_PATH: &str = cfg_select! {
 pub fn run() -> ExitCode {
     let mut args = Args::parse();
 
-    args.output = match args.color {
-        Color::Auto => {
-            if std::io::stderr().is_terminal() {
+    args.output = match (args.color, args.porcelain) {
+        (_, true) => Output::Machine,
+        (Color::Auto, false) => {
+            if !std::io::stdout().is_terminal() {
+                Output::Machine
+            } else if std::io::stderr().is_terminal() {
                 Output::HumanPretty
             } else {
                 Output::Human
             }
         }
-        Color::Always => Output::HumanPretty,
-        Color::Never => Output::Human,
+        (Color::Always, false) => Output::HumanPretty,
+        (Color::Never, false) => Output::Human,
     };
 
     tracing_subscriber::registry()
