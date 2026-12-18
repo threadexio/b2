@@ -6,40 +6,42 @@ use jiff::Timestamp;
 use rusqlite::types::ToSqlOutput;
 use rusqlite::{Statement, ToSql};
 
-use super::OpenVolume;
-use super::error::VolumeError;
-use super::snapshot::{self, Snapshot};
+use crate::Volume;
+use crate::error::VolumeError;
+use crate::snapshot::{self, Snapshot};
 
 pub use pql::query::*;
 
 ///////////////////////////////////////////////////////////////////////////////
 
-impl<'a> Query<'a, OpenVolume<'a>> for all {
+impl<'a> Query<'a, Volume> for all {
     type Output = Snapshots<'a>;
 
-    fn execute(self, target: &'a OpenVolume<'_>) -> Self::Output {
+    fn execute(self, target: &'a Volume) -> Self::Output {
         Snapshots::new(target, Selector::All)
     }
 }
 
+#[derive(Debug)]
 #[expect(non_camel_case_types)]
 pub struct time(pub Range<Timestamp>);
 
-impl<'a> Query<'a, OpenVolume<'a>> for time {
+impl<'a> Query<'a, Volume> for time {
     type Output = Snapshots<'a>;
 
-    fn execute(self, target: &'a OpenVolume<'a>) -> Self::Output {
+    fn execute(self, target: &'a Volume) -> Self::Output {
         Snapshots::new(target, Selector::Time(self.0))
     }
 }
 
+#[derive(Debug)]
 #[expect(non_camel_case_types)]
 pub struct state(pub snapshot::State);
 
-impl<'a> Query<'a, OpenVolume<'a>> for state {
+impl<'a> Query<'a, Volume> for state {
     type Output = Snapshots<'a>;
 
-    fn execute(self, target: &'a OpenVolume<'a>) -> Self::Output {
+    fn execute(self, target: &'a Volume) -> Self::Output {
         Snapshots::new(target, Selector::State(self.0))
     }
 }
@@ -48,7 +50,7 @@ impl<'a> Query<'a, OpenVolume<'a>> for state {
 
 #[derive(Debug)]
 pub struct Snapshots<'a> {
-    volume: &'a OpenVolume<'a>,
+    volume: &'a Volume,
     stmt: Option<Statement<'a>>,
     selector: Selector,
     last_id: i64,
@@ -64,16 +66,16 @@ pub enum Selector {
     State(snapshot::State),
 }
 
-impl<'a> Query<'a, OpenVolume<'a>> for Selector {
+impl<'a> Query<'a, Volume> for Selector {
     type Output = Snapshots<'a>;
 
-    fn execute(self, target: &'a OpenVolume<'a>) -> Self::Output {
+    fn execute(self, target: &'a Volume) -> Self::Output {
         Snapshots::new(target, self)
     }
 }
 
 impl<'a> Snapshots<'a> {
-    fn new(volume: &'a OpenVolume<'a>, selector: Selector) -> Self {
+    fn new(volume: &'a Volume, selector: Selector) -> Self {
         Self {
             volume,
             stmt: None,

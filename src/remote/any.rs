@@ -2,8 +2,7 @@ use std::io::{self, Write};
 
 use module::Merge;
 use serde::Deserialize;
-
-use crate::volume::snapshot::Metadata;
+use volume::snapshot::Metadata;
 
 use super::{RemoteImpl, file};
 

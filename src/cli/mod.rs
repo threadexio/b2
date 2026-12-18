@@ -2,7 +2,7 @@ use std::io::IsTerminal;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use clap::Parser;
 use magic_args::{Extend, Mut, apply};
 use tracing::level_filters::LevelFilter;
@@ -144,7 +144,7 @@ pub fn run() -> ExitCode {
     debug!(args = &format_args!("{args:#?}"));
 
     fn run2(args: Args) -> Result<ExitCode> {
-        let config = Config::read(&args.config).context("cannot read config")?;
+        let config = Config::read(&args.config)?;
         debug!(config = &format_args!("{config:#?}"));
 
         let all = (&args, Mut::from(config));

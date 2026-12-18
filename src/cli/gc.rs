@@ -1,13 +1,13 @@
+use std::path::PathBuf;
 use std::process::ExitCode;
 
 use anyhow::{Context, Result, bail};
 use jiff::Timestamp;
 use magic_args::Mut;
-use pql::prelude::*;
+use volume::ql::*;
 
 use crate::config::Config;
 use crate::util::*;
-use crate::volume::ql::Selector;
 
 ///////////////////////////////////////////////////////////////////////////////
 
@@ -20,7 +20,7 @@ pub struct Args {
         value_name = "VOLUME",
         value_hint = clap::ValueHint::Unknown
     )]
-    volume: String,
+    volume: PathBuf,
 
     #[clap(
         long,
@@ -45,12 +45,8 @@ pub struct Args {
 ///////////////////////////////////////////////////////////////////////////////
 
 pub fn run(args: &Args, config: Mut<Config>) -> Result<ExitCode> {
-    let volume = config
-        .volumes
-        .get(&args.volume)
-        .with_context(|| format!("volume '{}' is not defined", args.volume))?
-        .open()
-        .context("cannot open volume")?;
+    let volume_cfg = config.volume(&args.volume)?;
+    let volume = volume_cfg.open()?;
 
     let selector = match (args.since, args.until) {
         (None, None) => bail!("refusing to delete all snapshots"),

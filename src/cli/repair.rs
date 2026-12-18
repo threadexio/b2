@@ -1,13 +1,14 @@
+use std::path::PathBuf;
 use std::process::ExitCode;
 
 use anyhow::{Context, Result, bail};
 use magic_args::Mut;
+use volume::ql::*;
+use volume::{Snapshot, snapshot};
 
 use crate::config::Config;
 use crate::remote::Remote;
 use crate::util::*;
-use crate::volume::ql::*;
-use crate::volume::{Snapshot, snapshot};
 
 ///////////////////////////////////////////////////////////////////////////////
 
@@ -20,7 +21,7 @@ pub struct Args {
         value_name = "VOLUME",
         value_hint = clap::ValueHint::Unknown
     )]
-    volume: String,
+    volume: PathBuf,
 
     #[clap(long, help = "Do not perform any changes.")]
     dry_run: bool,
@@ -29,23 +30,15 @@ pub struct Args {
 ///////////////////////////////////////////////////////////////////////////////
 
 pub fn run(args: &Args, config: Mut<Config>) -> Result<ExitCode> {
-    let volume = config
-        .volumes
-        .get(&args.volume)
-        .with_context(|| format!("volume '{}' is not defined", args.volume))?
-        .open()
-        .context("cannot open volume")?;
+    let volume_cfg = config.volume(&args.volume)?;
 
-    let remotes: Vec<_> = volume
-        .remotes()
+    let remotes: Vec<_> = volume_cfg
+        .remotes
         .iter()
-        .map(|name| {
-            config
-                .remotes
-                .get(name)
-                .with_context(|| format!("remote '{name}' is not defined"))
-        })
+        .map(|name| config.remote(name))
         .collect::<Result<_>>()?;
+
+    let volume = volume_cfg.open()?;
 
     let env = Env {
         remotes,

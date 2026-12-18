@@ -2,7 +2,7 @@
 name = "b2"
 version = "0.1.0"
 authors = [ "threadexio" ]
-edition = "2024"
+edition.workspace = true
 description = '''
 An incremental backup system based on BTRFS subvolumes.
 '''
@@ -11,24 +11,57 @@ repository = "https://git.31c0.org/threadexio/b2"
 license = "GPL-3.0-or-later"
 
 [dependencies]
+anyhow = { workspace = true }
+clap = { workspace = true, features = ["derive"] }
+jiff = { workspace = true }
+magic-args = { workspace = true }
+module = { workspace = true, features = ["derive", "serde"] }
+module-util = { workspace = true, features = ["serde", "toml"] }
+nu-ansi-term = { workspace = true }
+serde = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+
+common = { workspace = true }
+volume = { workspace = true }
+
+[lints]
+workspace = true
+
+[workspace]
+resolver = "3"
+members = [
+  "crates/btrfs",
+  "crates/common",
+  "crates/volume"
+]
+
+[workspace.package]
+edition = "2024"
+
+[workspace.dependencies]
 anyhow = { version = "1" }
 arrayvec = { version = "0.7" }
 btrfs-uapi = { version = "0.13.0" }
-clap = { version = "4.6.10", features = ["derive"] }
-jiff = "1.1.1"
+clap = { version = "4.6.10" }
+jiff = { version = "1.1" }
 libc = { version = "0.2" }
 magic-args = { version = "0.1.4" }
-module = { version = "0.4.0", features = ["derive", "serde"] }
-module-util = { version = "0.4.0", features = ["serde", "toml"] }
+module = { version = "0.4.0" }
+module-util = { version = "0.4.0" }
 nu-ansi-term = { version = "0.50" }
-pql = "0.1.0"
+pql = { version = "0.1.0" }
 rusqlite = { version = "0.43" }
 serde = { version = "1.0", features = ["derive"] }
 thiserror = { version = "2" }
 tracing = { version = "0.1" }
 tracing-subscriber = { version = "0.3" }
 
-[lints.rust]
+btrfs = { path = "crates/btrfs" }
+common = { path = "crates/common" }
+volume = { path = "crates/volume" }
+
+[workspace.lints.rust]
 rust_2018_idioms = { level = "warn", priority = -1 }
 arithmetic_overflow = "warn"
 dead_code = "allow"
@@ -42,7 +75,7 @@ unused_extern_crates = "allow"
 unused_import_braces = "warn"
 unused_qualifications = "warn"
 
-[lints.clippy]
+[workspace.lints.clippy]
 all = { level = "warn", priority = -1 }
 correctness = { level = "warn", priority = -1 }
 suspicious = { level = "warn", priority = -1 }

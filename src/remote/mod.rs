@@ -6,8 +6,7 @@ use anyhow::{Context, Result};
 use module::Merge;
 use module::types::Overridable;
 use serde::Deserialize;
-
-use crate::volume::snapshot::Metadata;
+use volume::snapshot::Metadata;
 
 ///////////////////////////////////////////////////////////////////////////////
 

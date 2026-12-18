@@ -1,20 +1,55 @@
 use std::collections::HashMap;
-use std::path::Path;
+use std::fs;
+use std::path::{Path, PathBuf};
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use module::Merge;
-use module::types::Overridable;
+use module::types::{Ordered, Overridable};
 use serde::Deserialize;
 
-use crate::{remote, volume};
+use crate::remote::{self, Remote};
 
 ///////////////////////////////////////////////////////////////////////////////
 
 #[derive(Debug)]
 pub struct Config {
-    pub remotes: HashMap<String, remote::Remote>,
-    pub volumes: HashMap<String, volume::Volume>,
+    pub remotes: HashMap<String, Remote>,
+    pub volumes: HashMap<PathBuf, Volume>,
 }
+
+impl Config {
+    pub fn remote(&self, name: &str) -> Result<&Remote> {
+        self.remotes
+            .get(name)
+            .with_context(|| format!("remote '{}' is not defined", name))
+    }
+
+    pub fn volume(&self, path: &Path) -> Result<&Volume> {
+        let path2 = fs::canonicalize(path);
+        let path2 = path2.as_deref().unwrap_or(path);
+
+        self.volumes
+            .get(path2)
+            .with_context(|| format!("volume '{}' is not defined", path.display()))
+    }
+}
+
+///////////////////////////////////////////////////////////////////////////////
+
+#[derive(Debug)]
+pub struct Volume {
+    pub path: PathBuf,
+    pub remotes: Vec<String>,
+}
+
+impl Volume {
+    pub fn open(&self) -> Result<volume::Volume> {
+        volume::Volume::open(&self.path)
+            .with_context(|| format!("cannot open volume '{}'", self.path.display()))
+    }
+}
+
+///////////////////////////////////////////////////////////////////////////////
 
 impl Config {
     pub fn read(path: &Path) -> Result<Self> {
@@ -28,7 +63,7 @@ impl Config {
                 .into_iter()
                 .filter(|(_, remote)| remote.enable.as_deref().copied().unwrap_or(true))
                 .map(|(name, remote)| (name, remote.inner))
-                .map(remote::Remote::try_from)
+                .map(Remote::try_from)
                 .map(|remote| remote.map(|x| (x.name().to_owned(), x)))
                 .collect::<Result<_>>()?,
 
@@ -36,11 +71,38 @@ impl Config {
                 .volumes
                 .into_iter()
                 .filter(|volume| volume.enable.as_deref().copied().unwrap_or(true))
-                .map(|volume| volume.inner)
-                .map(volume::Volume::try_from)
-                .map(|volume| volume.map(|x| (x.name().to_owned(), x)))
+                .map(Volume::try_from)
+                .map(|volume| volume.map(|x| (x.path.clone(), x)))
                 .collect::<Result<_>>()?,
         })
+    }
+}
+
+impl TryFrom<file::Volume> for Volume {
+    type Error = anyhow::Error;
+
+    fn try_from(x: file::Volume) -> Result<Self, Self::Error> {
+        use anyhow::Context;
+
+        let path = x
+            .path
+            .map(Overridable::into_value)
+            .context("missing 'path'")?;
+
+        try2!({
+            let path = fs::canonicalize(&path)?;
+
+            Result::<_>::Ok(Self {
+                path,
+
+                remotes: x
+                    .remotes
+                    .map(Overridable::into_value)
+                    .map(Ordered::into_value)
+                    .context("missing 'remotes'")?,
+            })
+        })
+        .with_context(|| format!("volume '{}'", path.display()))
     }
 }
 
@@ -72,8 +134,7 @@ mod file {
     #[serde(rename_all = "kebab-case")]
     pub struct Volume {
         pub enable: Option<Overridable<bool>>,
-
-        #[serde(flatten)]
-        pub inner: volume::Config,
+        pub path: Option<Overridable<PathBuf>>,
+        pub remotes: Option<Overridable<Ordered<Vec<String>>>>,
     }
 }

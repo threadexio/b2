@@ -5,15 +5,14 @@ use std::marker::PhantomData;
 use std::ops::Deref;
 use std::path::{Path, PathBuf};
 
-use anyhow::Result;
+use btrfs::{self, Btrfs};
+use common::fs::PathExt;
 use jiff::Timestamp;
 use rusqlite::OptionalExtension;
 use serde::Deserialize;
 
-use crate::btrfs::{self, Btrfs};
-use crate::util::*;
-
-use super::OpenVolume;
+use crate::Volume;
+use crate::error::VolumeError;
 
 ///////////////////////////////////////////////////////////////////////////////
 
@@ -21,22 +20,27 @@ use super::OpenVolume;
 pub struct Level(u32);
 
 impl Level {
+    #[must_use]
     pub fn from_raw(x: u32) -> Self {
         Self(x)
     }
 
+    #[must_use]
     pub fn as_raw(self) -> u32 {
         self.0
     }
 
+    #[must_use]
     pub fn root() -> Self {
         Self(0)
     }
 
+    #[must_use]
     pub fn pred(self) -> Self {
         Self(self.0.saturating_sub(1))
     }
 
+    #[must_use]
     pub fn succ(self) -> Self {
         Self(self.0.saturating_add(1))
     }
@@ -133,20 +137,11 @@ pub struct Metadata {
 pub(super) type MetadataRow = (i64, Level, String, State, Option<i64>);
 
 impl Metadata {
-    pub(super) fn from_row(
-        (id, level, ts, state, parent): MetadataRow,
-        volume: &super::Volume,
-    ) -> Self {
+    pub(super) fn from_row((id, level, ts, state, parent): MetadataRow, volume: &Volume) -> Self {
         let ts = ts.parse().expect("invalid timestamp");
 
-        let name = format!("{}.{}.l{}", volume.name(), ts, level.as_raw());
-
-        let path = path_joins([
-            volume.path(),
-            Path::new(".b2"),
-            Path::new("snapshots"),
-            Path::new(&name),
-        ]);
+        let name = format!("{}.{}.l{}", volume.path.escape(), ts, level.as_raw());
+        let path = volume.path().joins([".b2", "snapshots", &name]);
 
         Self {
             id,
@@ -159,22 +154,27 @@ impl Metadata {
         }
     }
 
+    #[must_use]
     pub fn level(&self) -> Level {
         self.level
     }
 
+    #[must_use]
     pub fn ts(&self) -> Timestamp {
         self.ts
     }
 
+    #[must_use]
     pub fn state(&self) -> State {
         self.state
     }
 
+    #[must_use]
     pub fn name(&self) -> &str {
         &self.name
     }
 
+    #[must_use]
     pub fn path(&self) -> &Path {
         &self.path
     }
@@ -198,7 +198,7 @@ impl Hash for Metadata {
 
 #[derive(Debug)]
 pub struct Snapshot<'a> {
-    pub(super) volume: &'a OpenVolume<'a>,
+    pub(super) volume: &'a Volume,
     pub(super) meta: Metadata,
 }
 
@@ -212,18 +212,19 @@ impl Deref for Snapshot<'_> {
 }
 
 impl<'a> Snapshot<'a> {
-    pub(super) fn from_row(row: MetadataRow, volume: &'a OpenVolume<'a>) -> Self {
+    pub(super) fn from_row(row: MetadataRow, volume: &'a Volume) -> Self {
         Self {
             volume,
             meta: Metadata::from_row(row, volume),
         }
     }
 
-    pub fn volume(&self) -> &OpenVolume<'a> {
+    #[must_use]
+    pub fn volume(&self) -> &Volume {
         self.volume
     }
 
-    pub fn parent(&self) -> Result<Option<Snapshot<'_>>> {
+    pub fn parent(&self) -> Result<Option<Snapshot<'_>>, VolumeError> {
         let Some(id) = self.parent else {
             return Ok(None);
         };
@@ -247,7 +248,8 @@ impl<'a> Snapshot<'a> {
                     ))
                 },
             )
-            .optional()?;
+            .optional()
+            .map_err(VolumeError::database)?;
 
         Ok(row.map(|(level, ts, state, parent)| Self {
             volume: self.volume,
@@ -255,19 +257,24 @@ impl<'a> Snapshot<'a> {
         }))
     }
 
-    pub fn secured(&mut self) -> Result<()> {
-        self.volume.db.execute(
-            "UPDATE snapshots SET state = ?2 WHERE id = ?1",
-            (self.id, State::Secured),
-        )?;
+    pub fn secured(&mut self) -> Result<(), VolumeError> {
+        self.volume
+            .db
+            .execute(
+                "UPDATE snapshots SET state = ?2 WHERE id = ?1",
+                (self.id, State::Secured),
+            )
+            .map_err(VolumeError::database)?;
 
         self.meta.state = State::Secured;
         Ok(())
     }
 
-    pub fn delete(self) -> Result<()> {
-        self.volume.db.execute(
-            "
+    pub fn delete(self) -> Result<(), VolumeError> {
+        self.volume
+            .db
+            .execute(
+                "
             WITH RECURSIVE subtree AS (
                 SELECT *
                 FROM snapshots
@@ -284,13 +291,15 @@ impl<'a> Snapshot<'a> {
             DELETE FROM snapshots
             WHERE id IN (SELECT id FROM subtree)
             ",
-            (self.id,),
-        )?;
+                (self.id,),
+            )
+            .map_err(VolumeError::database)?;
 
         let _ = Btrfs::default().subvolume(self.path()).delete().finish();
         Ok(())
     }
 
+    #[must_use]
     pub fn stream(&self) -> StreamBuilder<'_> {
         StreamBuilder {
             snapshot: self,
@@ -306,6 +315,7 @@ pub struct StreamBuilder<'a> {
 }
 
 impl<'a> StreamBuilder<'a> {
+    #[must_use]
     pub fn incremental(mut self, yes: bool) -> Self {
         self.incremental = yes;
         self

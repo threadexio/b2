@@ -20,11 +20,11 @@ enum VolumeErrorRepr {
 }
 
 impl VolumeError {
-    pub(super) fn database(x: rusqlite::Error) -> Self {
+    pub(crate) fn database(x: rusqlite::Error) -> Self {
         Self(VolumeErrorRepr::Database(x))
     }
 
-    pub(super) fn filesystem(x: io::Error) -> Self {
+    pub(crate) fn filesystem(x: io::Error) -> Self {
         Self(VolumeErrorRepr::Filesystem(x))
     }
 }

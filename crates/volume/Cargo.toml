@@ -1,0 +1,18 @@
+[package]
+name = "volume"
+version = "0.0.0"
+edition.workspace = true
+publish = false
+
+[dependencies]
+arrayvec = { workspace = true }
+btrfs = { workspace = true }
+common = { workspace = true }
+jiff = { workspace = true }
+pql = { workspace = true }
+rusqlite = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
+thiserror = { workspace = true }
+
+[lints]
+workspace = true

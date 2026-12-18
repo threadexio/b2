@@ -6,9 +6,8 @@ use std::path::Path;
 use std::thread::{self, JoinHandle};
 
 use btrfs_uapi::send_receive::SendFlags;
+use common::sys::cvt;
 use libc::{AT_FDCWD, O_DIRECTORY, O_NOATIME, O_RDONLY, openat};
-
-use crate::util::*;
 
 ///////////////////////////////////////////////////////////////////////////////
 
@@ -18,6 +17,7 @@ pub struct Btrfs {}
 ///////////////////////////////////////////////////////////////////////////////
 
 impl Btrfs {
+    #[must_use]
     pub fn subvolume<'a>(&'a self, path: &'a Path) -> Subvolume<'a> {
         Subvolume {
             _marker: PhantomData,
@@ -33,6 +33,7 @@ pub struct Subvolume<'a> {
 }
 
 impl Subvolume<'_> {
+    #[must_use]
     pub fn create(&self) -> Create<'_> {
         Create { subvolume: self }
     }
@@ -60,6 +61,7 @@ impl Create<'_> {
 }
 
 impl Subvolume<'_> {
+    #[must_use]
     pub fn snapshot<'a>(&'a self, path: &'a Path) -> Snapshot<'a> {
         Snapshot {
             subvolume: self,
@@ -77,6 +79,7 @@ pub struct Snapshot<'a> {
 }
 
 impl Snapshot<'_> {
+    #[must_use]
     pub fn read_only(mut self, yes: bool) -> Self {
         self.read_only = yes;
         self
@@ -105,6 +108,7 @@ impl Snapshot<'_> {
 }
 
 impl Subvolume<'_> {
+    #[must_use]
     pub fn delete(&self) -> Delete<'_> {
         Delete { subvolume: self }
     }
@@ -133,6 +137,7 @@ impl Delete<'_> {
 }
 
 impl Subvolume<'_> {
+    #[must_use]
     pub fn send(&self) -> Send<'_> {
         Send {
             subvolume: self,

@@ -1,6 +1,9 @@
 #[macro_use]
 extern crate tracing;
 
+#[macro_use]
+extern crate common;
+
 use std::process::ExitCode;
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -8,11 +11,9 @@ use std::process::ExitCode;
 #[macro_use]
 mod util;
 
-mod btrfs;
 mod cli;
 mod config;
 mod remote;
-mod volume;
 
 ///////////////////////////////////////////////////////////////////////////////
 
