@@ -9,6 +9,7 @@ use serde::Deserialize;
 
 use crate::util::OwnedTemplate;
 
+use super::util::MetadataEnv;
 use super::{Metadata, RemoteImpl};
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -53,19 +54,8 @@ impl<'a> RemoteImpl<'a> for Remote {
     type Upload = Upload;
 
     fn upload(&'a self, metadata: &Metadata<'_>) -> io::Result<Self::Upload> {
-        let level = metadata.snapshot.level().as_raw().to_string();
-        let ts = metadata.snapshot.ts().to_string();
-
-        let path = self
-            .path
-            .render(&[
-                ("name", metadata.snapshot.name()),
-                ("level", &level),
-                ("ts", &ts),
-                ("path", &metadata.snapshot.path().to_string_lossy()),
-                ("volume.path", &metadata.volume.path.to_string_lossy()),
-            ])
-            .map_err(io::Error::other)?;
+        let env = MetadataEnv::new(metadata);
+        let path = env.render(&self.path).map_err(io::Error::other)?;
 
         let f = fs::File::options()
             .write(true)
