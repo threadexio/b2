@@ -18,6 +18,7 @@ leon = { workspace = true }
 magic-args = { workspace = true }
 module = { workspace = true, features = ["derive", "serde"] }
 module-util = { workspace = true, features = ["serde", "toml"] }
+nix = { workspace = true, features = ["fs"] }
 nu-ansi-term = { workspace = true }
 self_cell = { workspace = true }
 serde = { workspace = true }
@@ -52,6 +53,7 @@ libc = { version = "0.2" }
 magic-args = { version = "0.1.4" }
 module = { version = "0.4.0" }
 module-util = { version = "0.4.0" }
+nix = { version = "0.32" }
 nu-ansi-term = { version = "0.50" }
 pql = { version = "0.1.0" }
 rusqlite = { version = "0.43" }

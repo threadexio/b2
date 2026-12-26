@@ -5,6 +5,7 @@ use anyhow::{Context, Result};
 use leon::Template;
 use module::Merge;
 use module::types::Overridable;
+use nix::sys::stat::{Mode, fchmod};
 use self_cell::self_cell;
 use serde::Deserialize;
 
@@ -15,6 +16,7 @@ use super::{Metadata, RemoteImpl};
 #[derive(Debug)]
 pub struct Remote {
     path: Path,
+    mode: Mode,
 }
 
 self_cell!(
@@ -53,6 +55,7 @@ impl Path {
 #[derive(Debug, Deserialize, Merge)]
 pub struct Config {
     pub path: Option<Overridable<String>>,
+    pub mode: Option<Overridable<u32>>,
 }
 
 impl TryFrom<Config> for Remote {
@@ -65,6 +68,12 @@ impl TryFrom<Config> for Remote {
                 .map(Overridable::into_value)
                 .context("missing 'path'")
                 .and_then(Path::parse)?,
+
+            mode: x
+                .mode
+                .map(Overridable::into_value)
+                .map(Mode::from_bits_truncate)
+                .unwrap_or(Mode::S_IRUSR),
         })
     }
 }
@@ -79,6 +88,8 @@ impl<'a> RemoteImpl<'a> for Remote {
             .write(true)
             .create_new(true)
             .open(path)?;
+
+        fchmod(&f, self.mode).map_err(io::Error::from)?;
 
         Ok(Upload(f))
     }
