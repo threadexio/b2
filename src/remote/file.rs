@@ -2,12 +2,12 @@ use std::fs;
 use std::io::{self, Write};
 
 use anyhow::{Context, Result};
-use leon::Template;
 use module::Merge;
 use module::types::Overridable;
 use nix::sys::stat::{Mode, fchmod};
-use self_cell::self_cell;
 use serde::Deserialize;
+
+use crate::util::OwnedTemplate;
 
 use super::{Metadata, RemoteImpl};
 
@@ -15,42 +15,11 @@ use super::{Metadata, RemoteImpl};
 
 #[derive(Debug)]
 pub struct Remote {
-    path: Path,
+    path: OwnedTemplate,
     mode: Mode,
 }
 
-self_cell!(
-    struct Path {
-        owner: String,
-        #[not_covariant]
-        dependent: Template,
-    }
-
-    impl {Debug}
-);
-
-impl Path {
-    fn parse(source: String) -> Result<Self> {
-        Self::try_new(source, |s| Template::parse(s).map_err(Into::into))
-    }
-
-    fn render(&self, metadata: &Metadata<'_>) -> io::Result<String> {
-        self.with_dependent(|_source, template| {
-            let level = metadata.snapshot.level().as_raw().to_string();
-            let ts = metadata.snapshot.ts().to_string();
-
-            template
-                .render(&[
-                    ("name", metadata.snapshot.name()),
-                    ("level", &level),
-                    ("ts", &ts),
-                    ("path", &metadata.snapshot.path().to_string_lossy()),
-                    ("volume.path", &metadata.volume.path.to_string_lossy()),
-                ])
-                .map_err(io::Error::other)
-        })
-    }
-}
+///////////////////////////////////////////////////////////////////////////////
 
 #[derive(Debug, Deserialize, Merge)]
 pub struct Config {
@@ -67,7 +36,7 @@ impl TryFrom<Config> for Remote {
                 .path
                 .map(Overridable::into_value)
                 .context("missing 'path'")
-                .and_then(Path::parse)?,
+                .and_then(|x| OwnedTemplate::parse(x).context("invalid 'path'"))?,
 
             mode: x
                 .mode
@@ -78,11 +47,25 @@ impl TryFrom<Config> for Remote {
     }
 }
 
+///////////////////////////////////////////////////////////////////////////////
+
 impl<'a> RemoteImpl<'a> for Remote {
     type Upload = Upload;
 
     fn upload(&'a self, metadata: &Metadata<'_>) -> io::Result<Self::Upload> {
-        let path = self.path.render(metadata)?;
+        let level = metadata.snapshot.level().as_raw().to_string();
+        let ts = metadata.snapshot.ts().to_string();
+
+        let path = self
+            .path
+            .render(&[
+                ("name", metadata.snapshot.name()),
+                ("level", &level),
+                ("ts", &ts),
+                ("path", &metadata.snapshot.path().to_string_lossy()),
+                ("volume.path", &metadata.volume.path.to_string_lossy()),
+            ])
+            .map_err(io::Error::other)?;
 
         let f = fs::File::options()
             .write(true)

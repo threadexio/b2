@@ -15,7 +15,7 @@ pub mod file;
 ///////////////////////////////////////////////////////////////////////////////
 
 #[derive(Debug)]
-pub struct Remote<T = any::Any> {
+pub struct Remote<T = any::Remote> {
     name: String,
     inner: T,
 }

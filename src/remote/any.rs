@@ -3,16 +3,16 @@ use std::io::{self, Write};
 use module::Merge;
 use serde::Deserialize;
 
-use super::{Metadata, RemoteImpl, file};
+use super::{Metadata, RemoteImpl, exec, file};
 
 ///////////////////////////////////////////////////////////////////////////////
 
 #[derive(Debug)]
-pub enum Any {
+pub enum Remote {
     File(file::Remote),
 }
 
-impl Any {
+impl Remote {
     pub fn as_file(&self) -> Option<&file::Remote> {
         match self {
             Self::File(x) => Some(x),
@@ -50,7 +50,7 @@ impl Merge for Config {
     }
 }
 
-impl TryFrom<Config> for Any {
+impl TryFrom<Config> for Remote {
     type Error = anyhow::Error;
 
     fn try_from(x: Config) -> Result<Self, Self::Error> {
@@ -62,7 +62,7 @@ impl TryFrom<Config> for Any {
 
 ///////////////////////////////////////////////////////////////////////////////
 
-impl<'a> RemoteImpl<'a> for Any {
+impl<'a> RemoteImpl<'a> for Remote {
     type Upload = Upload;
 
     fn upload(&'a self, metadata: &Metadata<'_>) -> io::Result<Self::Upload> {

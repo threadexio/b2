@@ -5,6 +5,7 @@ use std::{io, thread};
 use anyhow::{Context, Result, bail};
 use common::thread::ScopedJoinSet;
 use jiff::{Span, Timestamp, ZonedDateTime};
+use leon::Template;
 use volume::snapshot::Level;
 use volume::{Snapshot, SnapshotError, Volume};
 
@@ -38,6 +39,28 @@ impl FromStr for CliTimestamp {
 impl From<CliTimestamp> for Timestamp {
     fn from(x: CliTimestamp) -> Self {
         x.0
+    }
+}
+
+///////////////////////////////////////////////////////////////////////////////
+
+self_cell::self_cell!(
+    pub struct OwnedTemplate {
+        owner: String,
+        #[not_covariant]
+        dependent: Template,
+    }
+
+    impl {Debug}
+);
+
+impl OwnedTemplate {
+    pub fn parse(source: String) -> Result<Self> {
+        Self::try_new(source, |s| Template::parse(s).map_err(Into::into))
+    }
+
+    pub fn render(&self, values: &dyn leon::Values) -> Result<String, leon::RenderError> {
+        self.with_dependent(|_source, template| template.render(values))
     }
 }
 
