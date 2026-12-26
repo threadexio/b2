@@ -54,12 +54,28 @@
 
                     packages' = {
                       default = scope.callPackage ./nix/packages { };
+                      b2 = scope.packages'.default;
                     };
 
                     apps = lib.mapAttrs (_: package: {
                       type = "app";
                       program = "${lib.getExe package}";
+                      inherit (package) meta;
                     }) scope.packages';
+
+                    checks =
+                      lib.foldr
+                        (
+                          test: acc:
+                          acc
+                          // {
+                            "${test.name}" = test;
+                          }
+                        )
+                        { }
+                        [
+                          (scope.callPackage ./nix/tests/nixos-module.nix { })
+                        ];
                   });
                 })
               ];
@@ -73,5 +89,7 @@
       devShells = perSystem' (pkgs: pkgs.scope.devShells);
       packages = perSystem' (pkgs: pkgs.scope.packages');
       apps = perSystem' (pkgs: pkgs.scope.apps);
+      checks = perSystem' (pkgs: pkgs.scope.checks);
+      nixosModules.default = import ./nix/modules/nixos.nix { inherit self inputs; };
     };
 }

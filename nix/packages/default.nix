@@ -24,7 +24,7 @@ let
 
       fileset = unions [
         (craneLib.fileset.commonCargoSources ./../..)
-        ./../../src/volume/migrations
+        ./../../crates/volume/src/migrations
       ];
     };
 
@@ -45,6 +45,7 @@ let
 
     meta = {
       description = manifest.package.description or null;
+      mainProgram = "b2";
     };
   };
 
