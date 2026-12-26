@@ -6,7 +6,6 @@ use anyhow::{Context, Result};
 use module::Merge;
 use module::types::Overridable;
 use serde::Deserialize;
-use volume::snapshot::Metadata;
 
 ///////////////////////////////////////////////////////////////////////////////
 
@@ -75,12 +74,18 @@ impl<T> DerefMut for Remote<T> {
 
 ///////////////////////////////////////////////////////////////////////////////
 
+#[derive(Debug)]
+pub struct Metadata<'a> {
+    pub volume: &'a crate::config::Volume,
+    pub snapshot: &'a volume::snapshot::Metadata,
+}
+
 impl<'a, T> Remote<T>
 where
     T: RemoteImpl<'a>,
 {
-    pub fn upload(&'a self, snapshot: &Metadata) -> io::Result<T::Upload> {
-        self.inner.upload(snapshot)
+    pub fn upload(&'a self, metadata: &Metadata<'_>) -> io::Result<T::Upload> {
+        self.inner.upload(metadata)
     }
 }
 
@@ -90,7 +95,7 @@ mod private {
     pub trait RemoteImpl<'a>: Debug {
         type Upload: Write + 'a;
 
-        fn upload(&'a self, snapshot: &Metadata) -> io::Result<Self::Upload>;
+        fn upload(&'a self, metadata: &Metadata<'_>) -> io::Result<Self::Upload>;
     }
 }
 use self::private::RemoteImpl;

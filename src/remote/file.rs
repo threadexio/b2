@@ -1,25 +1,58 @@
 use std::fs;
 use std::io::{self, Write};
-use std::path::PathBuf;
 
-use anyhow::Context;
+use anyhow::{Context, Result};
+use leon::Template;
 use module::Merge;
 use module::types::Overridable;
+use self_cell::self_cell;
 use serde::Deserialize;
-use volume::snapshot::Metadata;
 
-use super::RemoteImpl;
+use super::{Metadata, RemoteImpl};
 
 ///////////////////////////////////////////////////////////////////////////////
 
 #[derive(Debug)]
 pub struct Remote {
-    pub root: PathBuf,
+    path: Path,
+}
+
+self_cell!(
+    struct Path {
+        owner: String,
+        #[not_covariant]
+        dependent: Template,
+    }
+
+    impl {Debug}
+);
+
+impl Path {
+    fn parse(source: String) -> Result<Self> {
+        Self::try_new(source, |s| Template::parse(s).map_err(Into::into))
+    }
+
+    fn render(&self, metadata: &Metadata<'_>) -> io::Result<String> {
+        self.with_dependent(|_source, template| {
+            let level = metadata.snapshot.level().as_raw().to_string();
+            let ts = metadata.snapshot.ts().to_string();
+
+            template
+                .render(&[
+                    ("name", metadata.snapshot.name()),
+                    ("level", &level),
+                    ("ts", &ts),
+                    ("path", &metadata.snapshot.path().to_string_lossy()),
+                    ("volume.path", &metadata.volume.path.to_string_lossy()),
+                ])
+                .map_err(io::Error::other)
+        })
+    }
 }
 
 #[derive(Debug, Deserialize, Merge)]
 pub struct Config {
-    pub root: Option<Overridable<PathBuf>>,
+    pub path: Option<Overridable<String>>,
 }
 
 impl TryFrom<Config> for Remote {
@@ -27,10 +60,11 @@ impl TryFrom<Config> for Remote {
 
     fn try_from(x: Config) -> Result<Self, Self::Error> {
         Ok(Self {
-            root: x
-                .root
+            path: x
+                .path
                 .map(Overridable::into_value)
-                .context("missing value for 'root'")?,
+                .context("missing 'path'")
+                .and_then(Path::parse)?,
         })
     }
 }
@@ -38,8 +72,8 @@ impl TryFrom<Config> for Remote {
 impl<'a> RemoteImpl<'a> for Remote {
     type Upload = Upload;
 
-    fn upload(&'a self, snapshot: &Metadata) -> io::Result<Self::Upload> {
-        let path = self.root.join(snapshot.name());
+    fn upload(&'a self, metadata: &Metadata<'_>) -> io::Result<Self::Upload> {
+        let path = self.path.render(metadata)?;
 
         let f = fs::File::options()
             .write(true)

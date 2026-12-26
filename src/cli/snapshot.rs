@@ -49,6 +49,6 @@ pub fn run(args: &Args, config: Mut<Config>) -> Result<ExitCode> {
     let volume = volume_cfg.open()?;
     let mut snapshot = take_snapshot(&volume, Level::from_raw(args.level))?;
 
-    upload_snapshot_to_remotes(&mut snapshot, remotes)?;
+    upload_snapshot_to_remotes(&mut snapshot, remotes, volume_cfg)?;
     Ok(ExitCode::SUCCESS)
 }

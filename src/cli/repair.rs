@@ -6,7 +6,7 @@ use magic_args::Mut;
 use volume::ql::*;
 use volume::{Snapshot, snapshot};
 
-use crate::config::Config;
+use crate::config::{self, Config};
 use crate::remote::Remote;
 use crate::util::*;
 
@@ -42,6 +42,7 @@ pub fn run(args: &Args, config: Mut<Config>) -> Result<ExitCode> {
 
     let env = Env {
         remotes,
+        volume_cfg,
         dry_run: args.dry_run,
     };
 
@@ -59,6 +60,7 @@ pub fn run(args: &Args, config: Mut<Config>) -> Result<ExitCode> {
 
 struct Env<'a> {
     remotes: Vec<&'a Remote>,
+    volume_cfg: &'a config::Volume,
     dry_run: bool,
 }
 
@@ -84,7 +86,11 @@ fn repair_snapshot(env: &Env<'_>, mut snapshot: Snapshot<'_>) -> Result<()> {
                 info!("re-uploading snapshot to remotes...");
 
                 if !env.dry_run {
-                    upload_snapshot_to_remotes(&mut snapshot, env.remotes.iter().copied())?;
+                    upload_snapshot_to_remotes(
+                        &mut snapshot,
+                        env.remotes.iter().copied(),
+                        env.volume_cfg,
+                    )?;
                     continue;
                 } else {
                     return Ok(());

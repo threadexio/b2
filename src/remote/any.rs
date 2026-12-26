@@ -2,9 +2,8 @@ use std::io::{self, Write};
 
 use module::Merge;
 use serde::Deserialize;
-use volume::snapshot::Metadata;
 
-use super::{RemoteImpl, file};
+use super::{Metadata, RemoteImpl, file};
 
 ///////////////////////////////////////////////////////////////////////////////
 
@@ -66,9 +65,9 @@ impl TryFrom<Config> for Any {
 impl<'a> RemoteImpl<'a> for Any {
     type Upload = Upload;
 
-    fn upload(&'a self, snapshot: &Metadata) -> io::Result<Self::Upload> {
+    fn upload(&'a self, metadata: &Metadata<'_>) -> io::Result<Self::Upload> {
         match self {
-            Self::File(x) => x.upload(snapshot).map(Upload::File),
+            Self::File(x) => x.upload(metadata).map(Upload::File),
         }
     }
 }

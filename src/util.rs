@@ -1,3 +1,4 @@
+use std::io::Write;
 use std::str::FromStr;
 use std::{io, thread};
 
@@ -7,7 +8,8 @@ use jiff::{Span, Timestamp, ZonedDateTime};
 use volume::snapshot::Level;
 use volume::{Snapshot, SnapshotError, Volume};
 
-use crate::remote::Remote;
+use crate::config::{self};
+use crate::remote::{self, Remote};
 
 ///////////////////////////////////////////////////////////////////////////////
 
@@ -63,7 +65,11 @@ pub fn take_snapshot(volume: &Volume, mut level: Level) -> Result<Snapshot<'_>> 
     }
 }
 
-pub fn upload_snapshot_to_remotes<'a, I>(snapshot: &mut Snapshot<'_>, remotes: I) -> Result<()>
+pub fn upload_snapshot_to_remotes<'a, I>(
+    snapshot: &'a mut Snapshot<'_>,
+    remotes: I,
+    volume: &'a config::Volume,
+) -> Result<()>
 where
     I: IntoIterator<Item = &'a Remote>,
 {
@@ -73,21 +79,27 @@ where
 
         for remote in remotes {
             js.spawn(scope, {
-                let mut remote_stream = remote
-                    .upload(snapshot)
-                    .context("cannot open remote stream")?;
+                let metadata = remote::Metadata { volume, snapshot };
 
-                let mut snapshot_stream = snapshot
-                    .stream()
-                    .incremental(true)
-                    .finish()
-                    .context("cannot stream snapshot")?;
+                let snapshot_stream = snapshot.stream().incremental(true).finish();
 
                 move || {
                     error_span!("remote", name = remote.name()).in_scope(|| {
                         (
                             remote,
-                            io::copy(&mut snapshot_stream, &mut remote_stream).map(drop),
+                            try2!({
+                                let mut snapshot_stream =
+                                    snapshot_stream.context("cannot stream snapshot")?;
+
+                                let mut remote_stream = remote
+                                    .upload(&metadata)
+                                    .context("cannot open remote stream")?;
+
+                                io::copy(&mut snapshot_stream, &mut remote_stream)?;
+                                remote_stream.flush()?;
+
+                                Result::<_>::Ok(())
+                            }),
                         )
                     })
                 }

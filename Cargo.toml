@@ -14,10 +14,12 @@ license = "GPL-3.0-or-later"
 anyhow = { workspace = true }
 clap = { workspace = true, features = ["derive"] }
 jiff = { workspace = true }
+leon = { workspace = true }
 magic-args = { workspace = true }
 module = { workspace = true, features = ["derive", "serde"] }
 module-util = { workspace = true, features = ["serde", "toml"] }
 nu-ansi-term = { workspace = true }
+self_cell = { workspace = true }
 serde = { workspace = true }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
@@ -45,6 +47,7 @@ arrayvec = { version = "0.7" }
 btrfs-uapi = { version = "0.13.0" }
 clap = { version = "4.6.10" }
 jiff = { version = "1.1" }
+leon = { version = "3.0.3" }
 libc = { version = "0.2" }
 magic-args = { version = "0.1.4" }
 module = { version = "0.4.0" }
@@ -52,6 +55,7 @@ module-util = { version = "0.4.0" }
 nu-ansi-term = { version = "0.50" }
 pql = { version = "0.1.0" }
 rusqlite = { version = "0.43" }
+self_cell = { version = "1" }
 serde = { version = "1.0", features = ["derive"] }
 thiserror = { version = "2" }
 tracing = { version = "0.1" }
