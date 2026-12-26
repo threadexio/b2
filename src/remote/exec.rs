@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 use std::io::{self, Write};
-use std::process::{Child, ChildStdin, Command, Stdio};
+use std::process::{Child, ChildStdin, Command, ExitStatus, Stdio};
 
 use anyhow::{Context, Result};
 use module::Merge;
@@ -113,15 +113,22 @@ pub struct Upload {
 
 impl Write for Upload {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        if buf.is_empty() {
-            return Ok(0);
-        }
-
         let Some(stdin) = self.stdin.as_mut() else {
-            return Ok(0);
+            return Err(io::Error::from(io::ErrorKind::BrokenPipe));
         };
 
-        stdin.write(buf)
+        match stdin.write(buf) {
+            Ok(x) => Ok(x),
+            Err(e) => match e.kind() {
+                io::ErrorKind::BrokenPipe => {
+                    let _ = self.stdin.take();
+                    self.child.wait().and_then(exit_ok)?;
+                    Err(e)
+                }
+
+                _ => Err(e),
+            },
+        }
     }
 
     fn flush(&mut self) -> io::Result<()> {
@@ -137,5 +144,16 @@ impl Drop for Upload {
     fn drop(&mut self) {
         let _ = self.stdin.take();
         let _ = self.child.wait();
+    }
+}
+
+fn exit_ok(status: ExitStatus) -> io::Result<()> {
+    if status.success() {
+        Ok(())
+    } else {
+        Err(io::Error::other(format!(
+            "exited with code: {}",
+            status.code().unwrap_or(-1)
+        )))
     }
 }
